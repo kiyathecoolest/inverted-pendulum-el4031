@@ -9,10 +9,10 @@ L     = 0.32;          % panjang batang [m]
 x_trk = 0.275;         % panjang lintasan cart [m]
 x_max = x_trk/2;       % batas simpangan dari tengah [m]
 v_max = 0.03787;       % kecepatan cart saat input penuh [m/s]
+M     = 0.32;          % massa cart [kg]
+m     = 0.175;         % massa batang pendulum [kg]
 
 % --- Belum terukur (ISI dengan hasil timbangan) ---
-M     = 0.5;           % massa cart + blok pivot [kg]   (SEMENTARA)
-m     = 0.05;          % massa batang [kg]              (SEMENTARA)
 b     = 0.1;           % gesekan cart [N/(m/s)]         (SEMENTARA)
 
 % --- Turunan (batang uniform) ---
