@@ -1,0 +1,125 @@
+{
+  "Ts_s": 0.01,
+  "K": [
+    [
+      -6.785451356521657,
+      -53.44259711643794,
+      -103.84983735609138,
+      -15.176845379279325
+    ]
+  ],
+  "closed_loop_poles": [
+    0.8198550077863836,
+    0.9972491413631481,
+    0.9232811040555119,
+    0.9436526493049716
+  ],
+  "observer_poles": [
+    0.8352702114112764,
+    0.8521437856236139,
+    0.8869204332051068,
+    0.8693582353987965
+  ],
+  "tests": [
+    {
+      "observer": false,
+      "initial_deg": 0.5,
+      "trip": false,
+      "duration_s": 10.0,
+      "max_x_m": 0.004538796440781367,
+      "max_angle_deg": 0.4925157166902672,
+      "final_angle_deg": 0.00015637856760532422,
+      "saturated_ticks": 0
+    },
+    {
+      "observer": false,
+      "initial_deg": 1,
+      "trip": false,
+      "duration_s": 10.0,
+      "max_x_m": 0.013520703096608194,
+      "max_angle_deg": 0.992773487735528,
+      "final_angle_deg": 0.0004796208964516381,
+      "saturated_ticks": 25
+    },
+    {
+      "observer": false,
+      "initial_deg": 1.5,
+      "trip": true,
+      "duration_s": 0.59,
+      "max_x_m": 0.02044981420988097,
+      "max_angle_deg": 10.382834006563426,
+      "final_angle_deg": 10.382834006563426,
+      "saturated_ticks": 59
+    },
+    {
+      "observer": false,
+      "initial_deg": 2,
+      "trip": true,
+      "duration_s": 0.46,
+      "max_x_m": 0.015526891318112484,
+      "max_angle_deg": 10.004518431359848,
+      "final_angle_deg": 10.004518431359848,
+      "saturated_ticks": 46
+    },
+    {
+      "observer": false,
+      "initial_deg": 3,
+      "trip": true,
+      "duration_s": 0.35000000000000003,
+      "max_x_m": 0.01136272664853712,
+      "max_angle_deg": 10.29323111011405,
+      "final_angle_deg": 10.29323111011405,
+      "saturated_ticks": 35
+    },
+    {
+      "observer": true,
+      "initial_deg": 0.5,
+      "trip": false,
+      "duration_s": 10.0,
+      "max_x_m": 0.004539045061726322,
+      "max_angle_deg": 0.4925157166902672,
+      "final_angle_deg": 0.0001563892108495426,
+      "saturated_ticks": 0
+    },
+    {
+      "observer": true,
+      "initial_deg": 1,
+      "trip": false,
+      "duration_s": 10.0,
+      "max_x_m": 0.013520899804898314,
+      "max_angle_deg": 0.992773487735528,
+      "final_angle_deg": 0.0004796244593968009,
+      "saturated_ticks": 25
+    },
+    {
+      "observer": true,
+      "initial_deg": 1.5,
+      "trip": true,
+      "duration_s": 0.59,
+      "max_x_m": 0.02044981420988097,
+      "max_angle_deg": 10.382834006563426,
+      "final_angle_deg": 10.382834006563426,
+      "saturated_ticks": 59
+    },
+    {
+      "observer": true,
+      "initial_deg": 2,
+      "trip": true,
+      "duration_s": 0.46,
+      "max_x_m": 0.015526891318112484,
+      "max_angle_deg": 10.004518431359848,
+      "final_angle_deg": 10.004518431359848,
+      "saturated_ticks": 46
+    },
+    {
+      "observer": true,
+      "initial_deg": 3,
+      "trip": true,
+      "duration_s": 0.35000000000000003,
+      "max_x_m": 0.01136272664853712,
+      "max_angle_deg": 10.29323111011405,
+      "final_angle_deg": 10.29323111011405,
+      "saturated_ticks": 35
+    }
+  ]
+}
