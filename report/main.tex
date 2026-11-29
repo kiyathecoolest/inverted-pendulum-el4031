@@ -1,0 +1,675 @@
+% EL4031 final project report - IEEE conference format, English, at most 12 pages.
+% Class, packages, and structure follow the official "IEEE Conference Template"
+% (conference_101719.tex). Do not change margins, fonts, font sizes, or spacing.
+\documentclass[conference,a4paper]{IEEEtran}
+% \IEEEoverridecommandlockouts  % only needed if \thanks is used for funding
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+
+% ---------------------------------------------------------------------------
+% DRAFT SWITCH
+%   \drafttrue  : missing values and figures are shown in red.
+%   \draftfalse : every remaining \TODO or missing figure raises an error.
+% Use \draftfalse for the submitted PDF. Never hide an error by inventing a value.
+% ---------------------------------------------------------------------------
+\newif\ifdraft
+\drafttrue
+
+\DeclareRobustCommand{\TODO}[1]{%
+  \ifdraft
+    \textcolor{red}{[TODO: #1]}%
+  \else
+    \PackageError{report}{Unfilled TODO: \detokenize{#1}}{Replace it with a measured or verified result.}%
+  \fi}
+
+% \reportfig{width}{file without extension}{what the figure must show}
+% The figure appears automatically once <file>.pdf or <file>.png exists.
+\newcommand{\reportfig}[3]{%
+  \IfFileExists{#2.pdf}{\includegraphics[width=#1]{#2.pdf}}{%
+  \IfFileExists{#2.png}{\includegraphics[width=#1]{#2.png}}{%
+    \ifdraft
+      \fbox{\parbox{0.9\linewidth}{\centering\vspace{6mm}%
+        \textcolor{red}{Missing figure: \texttt{\detokenize{#2}}\\ #3}\vspace{6mm}}}%
+    \else
+      \PackageError{report}{Missing figure \detokenize{#2}}{Export the figure as PDF or PNG.}%
+    \fi}}}
+
+\newcommand{\vect}[1]{\mathbf{#1}}
+\newcommand{\T}{^{\mathsf{T}}}
+\DeclareMathOperator{\sgn}{sgn}
+\DeclareMathOperator{\sat}{sat}
+\DeclareMathOperator{\wrap}{wrap}
+\DeclareMathOperator{\rank}{rank}
+\DeclareMathOperator{\diag}{diag}
+
+\begin{document}
+
+% No abbreviations, symbols, math, or footnotes in the title.
+\title{Swing-Up and Balancing Control of a Linear Inverted Pendulum Using Linear Quadratic Regulation and a State Observer}
+
+\author{
+\IEEEauthorblockN{\TODO{Author 1}}
+\IEEEauthorblockA{\textit{\TODO{School or study program}} \\
+\textit{Institut Teknologi Bandung}\\
+Bandung, Indonesia \\
+\TODO{Email 1}}
+\and
+\IEEEauthorblockN{\TODO{Author 2}}
+\IEEEauthorblockA{\textit{\TODO{School or study program}} \\
+\textit{Institut Teknologi Bandung}\\
+Bandung, Indonesia \\
+\TODO{Email 2}}
+\and
+\IEEEauthorblockN{\TODO{Author 3}}
+\IEEEauthorblockA{\textit{\TODO{School or study program}} \\
+\textit{Institut Teknologi Bandung}\\
+Bandung, Indonesia \\
+\TODO{Email 3}}
+}
+
+\maketitle
+
+% No symbols, special characters, footnotes, math, or citations in the abstract.
+% Write the last part after all experiments are finished.
+\begin{abstract}
+This paper presents the modelling, control design, and embedded implementation of swing-up and balancing for a linear inverted pendulum with limited cart travel. The plant is described by a nonlinear model, a linearized model, and a discrete-time model, with parameters identified from component tests. Two balancing schemes are compared. The first is a discrete linear quadratic regulator that uses filtered encoder differences as velocity estimates. The second combines the same regulator gain with a full-order prediction observer. Both schemes share one energy-based swing-up controller, so the comparison focuses on velocity estimation. Closed-loop stability is examined analytically and by computation, and the controllers are evaluated in simulation and hardware tests with disturbances. \TODO{State the two or three most important measured results and the main conclusion, including any target that was not met.}
+\end{abstract}
+
+\begin{IEEEkeywords}
+inverted pendulum, swing-up control, linear quadratic regulator, state observer, embedded control
+\end{IEEEkeywords}
+
+% The six sections and their required subsections follow the assignment.
+% Keep the names and order. LaTeX generates the numbers.
+
+% ==========================================================================
+% Target length: about 0.75 page.
+\section{Introduction}
+
+A linear inverted pendulum is a useful benchmark for multivariable control because one motor input must regulate both the cart position and the pendulum angle. Its upright equilibrium is unstable. A linear state-feedback controller is therefore suitable near the upright position, but its linear model does not describe the full motion from the hanging position. A separate nonlinear swing-up strategy is needed before the balancing controller can take over.
+
+Energy control swings up a pendulum by regulating its mechanical energy instead of tracking a predefined angle trajectory \cite{astrom2000}. Limited cart travel makes this task harder because the cart must add energy without reaching the ends of the track. Swing-up and stabilization under this restriction have been studied in \cite{chatterjee2002}. Feedback also requires velocities that the encoders do not measure directly. An observer can reconstruct unmeasured states from the plant model, the known input, and the measured outputs \cite{luenberger1971}. Friction is another practical concern because it affects low-speed motion, and its compensation depends on the friction model \cite{olsson1998}.
+
+This project designs and tests a cart-pendulum system driven by a DC motor, an L298N driver, and an ESP32. The objective is to swing the pendulum up from the hanging position and then balance it while keeping the cart within its safe travel range. Two balancing schemes are compared:
+\begin{itemize}
+\item Controller 1 (C1): discrete linear quadratic regulator (LQR) feedback with velocities obtained from encoder differences and an exponential moving average (EMA) filter.
+\item Controller 2 (C2): the same LQR gain with all states supplied by a full-order prediction observer.
+\end{itemize}
+Both schemes use the same regulator gain, swing-up controller, input limits, and safety functions. This limits the main design difference to state estimation.
+
+The work covers nonlinear, linearized, and discrete-time models, parameter identification, controller design and stability tests, and real-time implementation with data logging. Simulations and experiments are then used to evaluate both controllers. \TODO{After the experiments, add one sentence summarizing the main verified finding.}
+
+
+% ==========================================================================
+% Target length: about 2.75 pages.
+% Required: nonlinear model, linearized model, discrete-time LTI model, and
+% design specifications with reasons.
+\section{Problem Statement}
+
+\subsection{Modelling}
+
+\subsubsection{Coordinates and Nonlinear Pendulum Model}
+The cart position $x$ is measured from the center of the safe travel range and is positive toward track end B. The angle $\theta$ is zero when the pendulum hangs down and $\pm\pi$ when it is upright. It is positive when the lower end of the hanging pendulum moves toward $+x$. The balancing angle is $\phi=\wrap(\theta-\pi)$, where $\wrap(\cdot)$ maps an angle to $[-\pi,\pi)$. The input $u\in[-1,1]$ is the signed duty cycle, and a positive input drives the cart toward $+x$. The encoder signs and motor direction are verified experimentally.
+
+\begin{figure}[htbp]
+\centerline{\reportfig{\linewidth}{figures/diagram/coordinates}{Cart, track ends A and B, and the positive directions of position, angle, and input.}}
+\caption{Coordinate system and positive directions.}
+\label{fig:coordinates}
+\end{figure}
+
+Let $m$ be the pendulum mass, $\ell$ the distance from the pivot to its center of mass, $J$ its moment of inertia about the pivot, and $g$ the gravitational acceleration. With the coordinates in Fig.~\ref{fig:coordinates}, the center of mass is at $(x+\ell\sin\theta,-\ell\cos\theta)$. The Euler--Lagrange equation for $\theta$, including viscous and Coulomb friction at the pivot, is
+\begin{equation}
+J\ddot\theta+m\ell\cos\theta\,\ddot x+mg\ell\sin\theta+d_p\dot\theta+\tau_c\sgn(\dot\theta)=0,
+\label{eq:pendulum_physical}
+\end{equation}
+where $d_p$ and $\tau_c$ are the viscous coefficient and Coulomb friction torque. Dividing by $J$ gives
+\begin{equation}
+\ddot\theta=-\omega^2\sin\theta-b\dot\theta-f_p\sgn(\dot\theta)-c\cos\theta\,\ddot x,
+\label{eq:pendulum}
+\end{equation}
+where
+\begin{equation}
+\omega^2=\frac{mg\ell}{J},\quad c=\frac{m\ell}{J}=\frac{\omega^2}{g},\quad b=\frac{d_p}{J},\quad f_p=\frac{\tau_c}{J}.
+\label{eq:parameters}
+\end{equation}
+The parameters in \eqref{eq:pendulum} can be identified without measuring $J$ separately. Free-swing tests give $\omega$, $b$, and $f_p$. Motor step tests give a separate estimate of $c$, which is compared with $\omega^2/g$. This comparison checks the model, signs, and sensor scales together only if both scales are measured independently.
+
+\subsubsection{Nonlinear Cart and Actuator Model}
+For a horizontal drive force $F$ and cart friction force $F_f$, the coupled cart equation is
+\begin{equation}
+(M+m)\ddot x+m\ell\cos\theta\,\ddot\theta-m\ell\sin\theta\,\dot\theta^2=F-F_f,
+\label{eq:coupled_cart}
+\end{equation}
+where $M$ is the cart mass. The relationship between the duty cycle $u$ and the cart motion will be selected after new identification and validation tests.
+
+% PLACEHOLDER: do not fill this part until new data validate a cart model.
+% The current simulator and firmware use a candidate model with one u_c for
+% each direction. The 29 November 2026 data do not support it along the rail.
+% Keep this section, the simulator, and the controller consistent.
+\TODO{Insert the validated nonlinear cart and actuator model, including the deadzone and friction. Include position-dependent friction and the pendulum reaction if the data show that they are needed. Report the validation errors.}
+
+The following symbols are provisional until this model is selected. The speed gain is $K$, the time constant is $\tau$, the running deadzone is $u_c$, and the breakaway duty is $u_b$. The fraction of $u_c$ attributed to mechanical friction is $\rho\in[0,1]$. The constant and speed-proportional deceleration parameters from coast tests are $f_c$ and $f_v$. A subscript $+$ or $-$ denotes the motor input direction.
+
+\subsubsection{Linearized Model}
+Near the upright equilibrium, $\sin\theta\approx-\phi$ and $\cos\theta\approx-1$. Coulomb friction, breakaway, and the deadzone are not differentiable, so they are excluded from the linear model. The implementation compensates for the actuator deadzone separately. Let $u_m$ be the model input after ideal compensation. The provisional cart model is $\tau\dot v+v=Ku_m$. \TODO{Confirm or revise this model and all results that depend on it after selecting the cart model.} With $\vect{x}=[x\;v\;\phi\;\dot\phi]\T$ and $\vect{y}=[x\;\phi]\T$,
+\begin{equation}
+\dot{\vect{x}}=\vect{A}\vect{x}+\vect{B}u_m,\qquad \vect{y}=\vect{C}\vect{x},
+\label{eq:linear}
+\end{equation}
+\begin{equation}
+\begin{aligned}
+\vect{A}&=\begin{bmatrix}0&1&0&0\\0&-\frac1\tau&0&0\\0&0&0&1\\0&-\frac c\tau&\omega^2&-b\end{bmatrix},&
+\vect{B}&=\begin{bmatrix}0\\\frac K\tau\\0\\\frac{cK}{\tau}\end{bmatrix},\\
+\vect{C}&=\begin{bmatrix}1&0&0&0\\0&0&1&0\end{bmatrix}.
+\end{aligned}
+\label{eq:matrices}
+\end{equation}
+Here, $K$ and $\tau$ are the averages of the values identified in the two directions. The input changes the cart velocity. The resulting cart acceleration then drives the pendulum through $c$, so one input affects both outputs.
+
+The open-loop poles are $0$, $-1/\tau$, and
+\begin{equation}
+s_{1,2}=\frac{-b\pm\sqrt{b^2+4\omega^2}}{2}.
+\label{eq:openloop_poles}
+\end{equation}
+One pole in \eqref{eq:openloop_poles} is positive, so the upright equilibrium is unstable. Let $\vect{W}_c=[\vect{B}\;\vect{A}\vect{B}\;\vect{A}^2\vect{B}\;\vect{A}^3\vect{B}]$ be the controllability matrix. Its determinant is
+\begin{equation}
+\det\vect{W}_c=\left(\frac K\tau\right)^4c^2\omega^4.
+\label{eq:controllability}
+\end{equation}
+This determinant is nonzero for nonzero $K$, $c$, and $\omega$ and finite $\tau>0$, so the model is controllable. Let $\vect{W}_o$ be the observability matrix of $(\vect{A},\vect{C})$. Then $\rank\vect{W}_o=4$ when $c\neq0$. Measuring only $x$ gives rank 2 because the reduced cart model is not affected by the pendulum. Measuring only $\phi$ gives rank 3 for the same nonzero model parameters because absolute cart position does not affect the pendulum. Both encoders are therefore needed to estimate all four states with this model.
+
+\subsubsection{Discrete-Time LTI Model}
+The control period is $T_s=10$~ms. With a zero-order hold on $u_m$,
+\begin{equation}
+\begin{aligned}
+\vect{x}_{k+1}&=\vect{A}_d\vect{x}_k+\vect{B}_du_{m,k},\qquad \vect{y}_k=\vect{C}\vect{x}_k,\\
+\vect{A}_d&=e^{\vect{A}T_s},\qquad \vect{B}_d=\int_0^{T_s}e^{\vect{A}\sigma}\,d\sigma\,\vect{B}.
+\end{aligned}
+\label{eq:discrete}
+\end{equation}
+All eigenvalues of $\vect{A}$ are real. Therefore, sampling preserves the controllability and observability of this linear model. These properties do not account for input saturation, friction, or limited travel, which are evaluated separately. Table~\ref{tab:parameters} lists the model parameters, and the numerical model is $\vect{A}_d=$~\TODO{matrix} and $\vect{B}_d=$~\TODO{vector}.
+
+% Copy values from data/<session>/hasil/parameter.json and the MATLAB output.
+% Use one validated session from the plant tested here. Do not use the
+% provisional 29 November 2026 values or the simulation example values.
+\begin{table}[htbp]
+\caption{Identified Model Parameters}
+\begin{center}
+\begin{tabular}{|l|c|c|}
+\hline
+\textbf{Parameter} & \textbf{Value} & \textbf{Source} \\
+\hline
+$\omega$ (rad/s) & \TODO{mean, SD, N} & Free swing \\
+$b$ (1/s) & \TODO{mean, SD, N} & Free swing \\
+$f_p$ (rad/s$^2$) & \TODO{mean, SD, N} & Free swing \\
+$c$ (1/m) & \TODO{median, SD, N} & Motor step \\
+$K_+$, $K_-$ (m/s) & \TODO{values} & Motor step \\
+$\tau_+$, $\tau_-$ (ms) & \TODO{values} & Motor step \\
+$u_{c+}$, $u_{c-}$ & \TODO{values} & Motor step \\
+$u_{b+}$, $u_{b-}$ & \TODO{mean, SD, N} & Slow ramp \\
+$\rho$ & \TODO{value} & Coast test \\
+$f_c$ (m/s$^2$) & \TODO{value} & Coast test \\
+$f_v$ (1/s) & \TODO{value} & Coast test \\
+Cart scale (mm/count) & \TODO{value, error} & Ruler \\
+Angle scale (counts/rev) & \TODO{value, error} & Full turns \\
+\hline
+\end{tabular}
+\label{tab:parameters}
+\end{center}
+\end{table}
+
+\subsection{Control Design Specifications}
+
+The specifications in Table~\ref{tab:specs} are based on the measured safe travel range and actuator limits. The numerical targets are fixed before the final controller comparison and are the same for C1 and C2. \TODO{Justify each target with the relevant measured parameter or test result.}
+
+% Complete this table in Task 5, before the final comparison. Define settling
+% time, disturbance size, test duration, and success criteria. Do not copy the
+% assignment's example values. Its "overshoot at least 20%" wording is unclear,
+% so confirm it with the lecturer before using an overshoot target.
+\begin{table}[htbp]
+\caption{Control Design Specifications}
+\begin{center}
+\begin{tabular}{|p{0.22\linewidth}|p{0.28\linewidth}|p{0.34\linewidth}|}
+\hline
+\textbf{Quantity} & \textbf{Target} & \textbf{Reason} \\
+\hline
+Linear stability & All eigenvalues of each full closed-loop matrix satisfy $|z|<1$ & Required for local asymptotic stability of the linear discrete-time model \\
+\hline
+Cart position & $|x|<X$, $X=$~\TODO{mm} & Keeps the cart within the measured safe travel range \\
+\hline
+Peak angle & \TODO{target} & \TODO{capture range and disturbance test} \\
+\hline
+Settling time & \TODO{target and tolerance band} & \TODO{unstable pole and actuator limits} \\
+\hline
+Steady-state error & \TODO{angle and cart targets} & \TODO{sensor resolution and friction tests} \\
+\hline
+Duty cycle & $|u|\le u_{\mathrm{lim}}$, $u_{\mathrm{lim}}=$~\TODO{value} & Highest duty tested in both directions \\
+\hline
+Disturbance recovery & \TODO{size, direction, and recovery target} & \TODO{measured or repeatable disturbance} \\
+\hline
+Swing-up & \TODO{time, success rate, and minimum balancing time} & \TODO{travel and actuator limits} \\
+\hline
+\end{tabular}
+\label{tab:specs}
+\end{center}
+\end{table}
+
+
+% ==========================================================================
+% Target length: about 2.75 pages.
+% The rubric requires BOTH analytical and computational stability tests.
+% If firmware/kendali/inti.h or matlab/+pendulum changes, update this section.
+\section{Research Method}
+
+\subsection{Controller Design}
+
+\subsubsection{Common LQR Gain}
+Both balancing controllers use a gain that minimizes
+\begin{equation}
+J_{\mathrm{LQR}}=\sum_{k=0}^{\infty}\left(\vect{x}_k\T\vect{Q}\vect{x}_k+Ru_{m,k}^2\right).
+\label{eq:cost}
+\end{equation}
+Let $\vect{P}$ be the stabilizing solution of the discrete algebraic Riccati equation. The ideal feedback law is $u_{m,k}=-\vect{K}\vect{x}_k$, where
+\begin{equation}
+\begin{aligned}
+\vect{K}&=(R+\vect{B}_d\T\vect{P}\vect{B}_d)^{-1}\vect{B}_d\T\vect{P}\vect{A}_d,\\
+\vect{P}&=\vect{Q}+\vect{A}_d\T\vect{P}(\vect{A}_d-\vect{B}_d\vect{K}).
+\end{aligned}
+\label{eq:dare}
+\end{equation}
+The weights are scaled by selected maximum deviations:
+\begin{equation}
+\begin{aligned}
+\vect{Q}&=\diag\!\left(\frac{1}{(0.5X)^2},\frac{1}{v_{\max}^2},\frac{1}{\phi_s^2},\frac{1}{(\omega\phi_s)^2}\right),\\
+R&=\frac{1}{(0.7u_{m,\max})^2},
+\end{aligned}
+\label{eq:weights}
+\end{equation}
+where $X$ is half of the safe travel range, $\phi_s$ is $6^\circ$ expressed in radians, $u_{m,\max}=u_{\mathrm{lim}}-\max(u_{c+},u_{c-})$, and $v_{\max}=Ku_{m,\max}$. The factors 0.5 and 0.7 and the angle $6^\circ$ are tuning choices, not measured parameters or guaranteed response limits. \TODO{Report the simulations used to accept or revise these choices.}
+
+\subsubsection{Controller 1: Filtered Encoder Differences}
+C1 estimates each velocity from consecutive encoder readings and an EMA filter. Let $\vect{w}_k=[v_{f,k}\;\dot\phi_{f,k}]\T$ be the filtered velocities. Then
+\begin{equation}
+\vect{w}_k=\frac{\alpha}{T_s}(\vect{y}_k-\vect{y}_{k-1})+(1-\alpha)\vect{w}_{k-1},\qquad \alpha=0.5.
+\label{eq:ema}
+\end{equation}
+The implementation uses unwrapped angle differences to avoid a jump at $\pm\pi$. The control law is
+\begin{equation}
+u_{m,k}=-\vect{K}_p\vect{y}_k-\vect{K}_v\vect{w}_k,
+\label{eq:c1}
+\end{equation}
+where $\vect{K}_p=[k_1\;k_3]$ and $\vect{K}_v=[k_2\;k_4]$ contain the position and velocity gains from $\vect{K}=[k_1\;k_2\;k_3\;k_4]$. The filter value $\alpha=0.5$ is a design choice. \TODO{Support it with measured noise and delay results, or revise it.}
+
+\subsubsection{Controller 2: Prediction Observer}
+C2 uses the same gain with the estimated state, $u_{m,k}=-\vect{K}\hat{\vect{x}}_k$. The full-order prediction observer is
+\begin{equation}
+\hat{\vect{x}}_{k+1}=\vect{A}_d\hat{\vect{x}}_k+\vect{B}_du_{\mathrm{eff},k}+\vect{L}(\vect{y}_k-\vect{C}\hat{\vect{x}}_k),
+\label{eq:observer}
+\end{equation}
+where $u_{\mathrm{eff}}$ is the estimated model input after duty limiting, quantization, and deadzone compensation. Let $z_i$ be the eigenvalues of $\vect{A}_d-\vect{B}_d\vect{K}$. The observer poles are
+\begin{equation}
+\begin{aligned}
+p_j&=e^{-\gamma\lambda T_s},\qquad \gamma\in\{1,1.1,1.2,1.3\},\\
+\lambda&=\min\!\left(2\max_i\left|\frac{\operatorname{Re}(\ln z_i)}{T_s}\right|,\,60\right)\ \text{s}^{-1}.
+\end{aligned}
+\label{eq:observer_poles}
+\end{equation}
+The gain $\vect{L}$ is calculated by multi-output pole placement. The limit of 60~s$^{-1}$ restricts the observer speed because a faster observer is more sensitive to encoder quantization. The selected value must be evaluated with the measured encoder data. When balancing begins, the observer is initialized with the latest encoder positions and filtered velocities.
+
+\subsubsection{Deadzone Compensation}
+Both controllers limit $u_m$ to $[-u_{m,\max},u_{m,\max}]$. The compensation then treats the friction and driver parts of the deadzone separately. Let $\sat(z)=\max(-1,\min(1,z))$, and let $\bar v$ be the cart velocity estimate: $v_f$ for C1 and swing-up, or the observer velocity for C2. With $\bar v$ in meters per second, the compensation is
+\begin{equation}
+\begin{aligned}
+s_u&=\sat\!\left(\frac{u_m}{0.03}\right),\qquad s_v=\sat\!\left(\frac{\bar v+0.2Ku_m}{0.02}\right),\\
+\Delta u&=u_c\left[\rho s_v+(1-\rho)s_u\right]+h(\bar v)\max(u_b-u_c,0)s_u,
+\end{aligned}
+\label{eq:compensation}
+\end{equation}
+where $h(\bar v)=1$ when $|\bar v|<0.005$~m/s and $h(\bar v)=0$ otherwise. The values of $u_c$ and $u_b$ follow the sign of $u_m$. The applied duty $u$ is $u_m+\Delta u$ after limiting and quantization. The observer receives
+\begin{equation}
+u_{\mathrm{eff}}=\begin{cases}0,&|\bar v|<0.005~\text{m/s and }|u|<u_b,\\u-\Delta u,&\text{otherwise.}\end{cases}
+\label{eq:ueff}
+\end{equation}
+The first case represents a cart that has not overcome static friction. The numerical thresholds in \eqref{eq:compensation} and \eqref{eq:ueff} are implementation choices. \TODO{Justify or revise them using low-speed and direction-reversal tests.}
+
+\subsubsection{Swing-Up and Capture}
+The normalized pendulum energy is
+\begin{equation}
+E_n=\frac{\dot\theta^2}{2\omega^2}-\cos\theta-1.
+\label{eq:energy}
+\end{equation}
+It is $-2$ at rest in the hanging position and 0 at rest in the upright position. Using \eqref{eq:pendulum} and $c=\omega^2/g$,
+\begin{equation}
+\dot E_n=-\frac{\ddot x\,\dot\theta\cos\theta}{g}-\frac{b\dot\theta^2+f_p|\dot\theta|}{\omega^2}.
+\label{eq:energy_rate}
+\end{equation}
+Cart motion adds energy when $\ddot x\dot\theta\cos\theta<0$, whereas friction removes energy. The swing-up controller uses a bounded cart-position reference:
+\begin{equation}
+x_r=A_s\sat(-3E_n)\sgn(\dot\theta_p\cos\theta_p),\qquad u_m=\frac{k_s(x_r-x)}{K}.
+\label{eq:swingup}
+\end{equation}
+Here, $A_s$ is the reference amplitude and $k_s$ is the cart-position gain. The predicted pair $(\theta_p,\dot\theta_p)$ is obtained from a frictionless pendulum model without cart acceleration over a short lead time. During the first 0.2~s, $x_r=A_s$ starts the motion from rest. This position-based law is an approximation of energy control. It does not guarantee that $\dot E_n$ always has the required sign. The values of $A_s$, $k_s$, the lead time, and the capture angle $\phi_c$ are selected by simulation.
+
+For balancing with $b=0$, define the unstable-mode coordinate as
+\begin{equation}
+\eta=\phi+\frac{\dot\phi}{\omega}-\kappa v,\qquad \kappa=\frac{c}{\omega(1+\omega\tau)}.
+\label{eq:unstable_mode}
+\end{equation}
+Substituting \eqref{eq:linear} gives $\dot\eta=\omega\eta+\omega\kappa Ku_m$. With the model input limited to $|u_m|\le u_{m,\max}$, this mode can be returned to zero only if $|\eta|<\kappa v_{\max}$. This is a limit of the linear undamped model, not a guarantee of capture on the hardware. The controller therefore requires a 30\% margin:
+\begin{equation}
+|\phi|<\phi_c,\quad |x|<0.9X,\quad |\eta|<0.7\kappa v_{\max}.
+\label{eq:capture}
+\end{equation}
+The condition uses the EMA velocities for both controllers. During a swing-up trial, the system returns to swing-up if $|\phi|>25^\circ$ after capture. The fourth such failure stops the trial.
+
+\subsection{Simulation}
+
+\subsubsection{Analytical Stability Test}
+With ideal full-state feedback, define $\vect{A}_K=\vect{A}_d-\vect{B}_d\vect{K}$. Combining the equations in \eqref{eq:dare} gives
+\begin{equation}
+\vect{A}_K\T\vect{P}\vect{A}_K-\vect{P}=-(\vect{Q}+\vect{K}\T R\vect{K}).
+\label{eq:lyapunov}
+\end{equation}
+Since $\vect{Q}\succ0$ and $R>0$, the stabilizing solution satisfies $\vect{P}\succ0$. Thus, $V(\vect{x})=\vect{x}\T\vect{P}\vect{x}$ is a Lyapunov function. It proves asymptotic stability of the linear model with ideal state feedback. This proof does not include the estimator used by either implemented controller, so C1 and C2 are tested separately below.
+
+For C1, the closed-loop state includes the previous measurements and filtered velocities. With $\vect{\xi}_k=[\vect{x}_k\T\;\vect{y}_{k-1}\T\;\vect{w}_{k-1}\T]\T$, the eighth-order closed-loop matrix is
+\begin{equation}
+\begin{aligned}
+\vect{\xi}_{k+1}&=\vect{A}_{C1}\vect{\xi}_k,\quad \beta=\frac{\alpha}{T_s},\\
+\vect{A}_{C1}&=\begin{bmatrix}
+\vect{A}_{11}&\beta\vect{B}_d\vect{K}_v&-(1-\alpha)\vect{B}_d\vect{K}_v\\
+\vect{C}&\vect{0}&\vect{0}\\
+\beta\vect{C}&-\beta\vect{I}&(1-\alpha)\vect{I}
+\end{bmatrix},\\
+\vect{A}_{11}&=\vect{A}_d-\vect{B}_d(\vect{K}_p\vect{C}+\beta\vect{K}_v\vect{C}).
+\end{aligned}
+\label{eq:c1_matrix}
+\end{equation}
+C1 is asymptotically stable in the linear model if and only if the discrete Lyapunov equation
+\begin{equation}
+\vect{A}_{C1}\T\vect{S}\vect{A}_{C1}-\vect{S}=-\vect{I}
+\label{eq:c1_lyapunov}
+\end{equation}
+has a unique symmetric solution $\vect{S}\succ0$. \TODO{Report the smallest eigenvalue of $\vect{S}$ and the numerical residual.}
+
+For C2, assume that $u_{\mathrm{eff}}=u_m$, and let $\vect{e}_k=\vect{x}_k-\hat{\vect{x}}_k$. Then
+\begin{equation}
+\begin{bmatrix}\vect{x}_{k+1}\\\vect{e}_{k+1}\end{bmatrix}=
+\begin{bmatrix}\vect{A}_d-\vect{B}_d\vect{K}&\vect{B}_d\vect{K}\\\vect{0}&\vect{A}_d-\vect{L}\vect{C}\end{bmatrix}
+\begin{bmatrix}\vect{x}_k\\\vect{e}_k\end{bmatrix}.
+\label{eq:separation}
+\end{equation}
+The matrix is block triangular, so its eigenvalues are those of the controller and observer. The regulator is stable by \eqref{eq:lyapunov}, and all observer poles in \eqref{eq:observer_poles} lie inside the unit circle when $\lambda>0$. Therefore, C2 is asymptotically stable for the matched linear model. This separation result does not hold in general with model error, saturation, or friction. The linear results for C1 and C2 are local and do not prove stability of the swing-up phase or the switch between controllers.
+
+\subsubsection{Computational Tests}
+Each computational test uses the same $\vect{K}$ for C1 and C2. First, the eigenvalues of both full closed-loop matrices are calculated. Table~\ref{tab:stability} reports the results. Second, the nonlinear plant is simulated with a 1~ms integration step and a 10~ms control period. The simulation includes encoder quantization, direction-dependent motor parameters, friction, deadzone compensation, duty quantization, input limits, predicted braking distance, and the swing-up energy limit. It does not include pendulum reaction on the cart, actuator delay, belt flexibility, or the other firmware safety functions.
+
+\begin{table}[htbp]
+\caption{Linear Closed-Loop Stability Results}
+\begin{center}
+\begin{tabular}{|l|c|c|}
+\hline
+\textbf{Quantity} & \textbf{C1} & \textbf{C2} \\
+\hline
+Closed-loop order & 8 & 8 \\
+Largest eigenvalue magnitude & \TODO{value} & \TODO{value} \\
+Lyapunov or separation test & \TODO{result} & \TODO{result} \\
+\hline
+\end{tabular}
+\label{tab:stability}
+\end{center}
+\end{table}
+
+The balancing tests apply angular-velocity disturbances in both directions. The swing-up tests begin with the pendulum at rest in the hanging position. Candidate swing-up parameters are tested with the nominal model and eight one-at-a-time parameter changes: $\omega\pm3\%$, $K\pm10\%$, $u_c\pm10\%$, $b$ doubled, and $\tau$ increased by 30\%. These ranges are design choices and do not represent measured uncertainty. Swing-up is enabled in the firmware only if C1 and C2 both succeed with the nominal model and in all 16 variation tests. Simulated capture is a condition for hardware testing, not proof of hardware performance. Fig.~\ref{fig:simulation} and Table~\ref{tab:simulation} present the final simulations. \TODO{List the final parameters, test conditions, and success criterion.}
+
+% Use identical initial conditions, disturbances, limits, and durations.
+% Use English axis labels, SI units, and duty cycle, not PWM counts.
+\begin{figure*}[htbp]
+\centerline{\reportfig{\textwidth}{figures/simulasi/simulation_comparison}{C1 and C2 side by side: angle, cart position with limits, and duty cycle against time.}}
+\caption{Simulated swing-up and balancing with C1 and C2.}
+\label{fig:simulation}
+\end{figure*}
+
+\begin{table}[htbp]
+\caption{Nonlinear Simulation Results}
+\begin{center}
+\begin{tabular}{|l|c|c|}
+\hline
+\textbf{Metric} & \textbf{C1} & \textbf{C2} \\
+\hline
+Recoverable disturbance (rad/s) & \TODO{value} & \TODO{value} \\
+Swing-up capture time (s) & \TODO{value} & \TODO{value} \\
+Peak $|x|$ (mm) & \TODO{value} & \TODO{value} \\
+Final RMS of $\phi$ (degrees) & \TODO{value} & \TODO{value} \\
+Final RMS of $u$ & \TODO{value} & \TODO{value} \\
+Successful variation tests & \TODO{n/8} & \TODO{n/8} \\
+\hline
+\end{tabular}
+\label{tab:simulation}
+\end{center}
+\end{table}
+
+
+% ==========================================================================
+% Target length: about 1.75 pages.
+% The rubric requires tests of each component AND the integrated system,
+% real-time open-loop and closed-loop tests, and CSV or TXT logs.
+\section{Implementation}
+
+\subsection{Circuit Design}
+
+\subsubsection{Hardware Configuration}
+Fig.~\ref{fig:circuit} shows the hardware connections. The ESP32 reads two incremental quadrature encoders and sends a pulse-width modulation (PWM) signal and two direction signals to the L298N. The driver supplies the DC motor that moves the cart. The cart and angle encoders provide the feedback signals $x$ and $\theta$. A computer sends commands to the ESP32 and records the returned data through a serial connection. Table~\ref{tab:pins} lists the ESP32 connections.
+
+% Draw the actual wiring: motor supply and cutoff, L298N, motor, both encoders
+% and their supplies, pull-up resistors or level shifters, ESP32, and common
+% ground. Check it against the photos, labels, and datasheets in hardware/.
+\begin{figure}[htbp]
+\centerline{\reportfig{\linewidth}{figures/diagram/circuit_diagram}{Complete wiring: power supply, cutoff, L298N, motor, ESP32, both encoders, and common ground.}}
+\caption{Circuit diagram of the cart-pendulum system.}
+\label{fig:circuit}
+\end{figure}
+
+\begin{table}[htbp]
+\caption{ESP32 Pin Connections}
+\begin{center}
+\begin{tabular}{|l|c|}
+\hline
+\textbf{Signal} & \textbf{GPIO} \\
+\hline
+L298N ENA (PWM) & 25 \\
+L298N IN1, IN2 (direction) & 26, 27 \\
+Angle encoder, two channels & 33, 32 \\
+Cart encoder, two channels & 39, 36 \\
+\hline
+\end{tabular}
+\label{tab:pins}
+\end{center}
+\end{table}
+
+\TODO{Give the verified models and ratings of the ESP32 board, motor, driver, supply, and both encoders. Include the encoder output type, maximum signal voltage at the ESP32, signal conditioning, motor supply voltage with and without load, and emergency power cutoff.}
+
+The PWM frequency is 1000~Hz with 256 duty levels. For each nonzero duty, the timer level is $n=\operatorname{round}(256|u|)$, limited by the active duty limit, and the physical duty magnitude is $n/256$. Level 255 is replaced by 254 because the ESP32 PWM driver converts level 255 to full duty. The deadzone depends on the PWM frequency, supply, and driver. The control firmware therefore cannot be compiled if its PWM frequency or resolution differs from the calibration settings.
+
+\subsubsection{Component and Integration Tests}
+Each component is tested before closed-loop operation. Table~\ref{tab:tests} summarizes the methods, evidence, and results. Failed trials are kept with their stopping reasons so that the tests can be traced.
+
+% Use measured values, numbers of repetitions, and file names. Do not write
+% only "OK". Explain repeated or excluded trials briefly.
+\begin{table*}[htbp]
+\caption{Component and Integration Tests}
+\begin{center}
+\begin{tabular}{|p{0.17\textwidth}|p{0.40\textwidth}|p{0.33\textwidth}|}
+\hline
+\textbf{Item} & \textbf{Method} & \textbf{Measured result and evidence} \\
+\hline
+Cart encoder & Direction, ruler scale in both directions, and repeated zero checks after motor tests & \TODO{scale, maximum error, zero shift, number of tests, and file} \\
+\hline
+Angle encoder & Direction, at least two valid full-turn tests, and the resting angle after free swings & \TODO{scale, maximum error, resting spread, number of tests, and file} \\
+\hline
+Motor and driver & Direction, slow duty ramps at different positions, and braked and coasting duty steps & \TODO{deadzone, speed response, validation error, number of tests, and files} \\
+\hline
+Power supply & Voltage measurements with and without motor load & \TODO{voltage values and test conditions} \\
+\hline
+Complete sensing and drive system & Effect of measured cart motion on the pendulum & \TODO{$c$, $\omega^2/g$, difference, number of tests, and files} \\
+\hline
+Real-time operation & Control-period timing, encoder transitions, and safety stops & \TODO{period statistics, invalid transitions, stop results, and files} \\
+\hline
+Integrated system & Open-loop and closed-loop tests with disturbances & \TODO{completed tests, success rates, and files} \\
+\hline
+\end{tabular}
+\label{tab:tests}
+\end{center}
+\end{table*}
+
+\subsection{Flowchart Program}
+
+Fig.~\ref{fig:flowchart} shows the embedded program. Safety conditions are checked every 2~ms. Control and data logging run every 10~ms. During balancing, each control cycle follows these steps:
+\begin{enumerate}
+\item Read both encoders and calculate the EMA velocities with \eqref{eq:ema}.
+\item Calculate $\phi$ and $E_n$, then update the operating mode.
+\item Calculate $u_m$ with the C1 law in \eqref{eq:c1} or the C2 observer feedback.
+\item Apply the model-input limit, deadzone compensation, duty limit, and quantization.
+\item Calculate $u_{\mathrm{eff}}$ with \eqref{eq:ueff} and update the observer with \eqref{eq:observer}.
+\item Update the motor output and send the data record to the computer.
+\end{enumerate}
+During swing-up, \eqref{eq:swingup} replaces the balancing law and the observer is not updated. The observer also runs during C1 balancing for data comparison, but it does not affect the C1 input.
+
+% Show parameter and calibration checks, the 2 ms safety loop, the 10 ms control
+% loop, both start modes, capture, recapture, safety stops, and logging. Check the
+% completed flowchart against kendali.ino and inti.h.
+\begin{figure}[htbp]
+\centerline{\reportfig{\linewidth}{figures/diagram/flowchart}{Initialization, safety loop, control loop, operating modes, capture, stopping, and logging.}}
+\caption{Flowchart of the embedded control program.}
+\label{fig:flowchart}
+\end{figure}
+
+In a swing-up trial, the system enters balancing when \eqref{eq:capture} is satisfied. In a manual-lift trial, the motor remains off until the program detects that the pendulum has been released. This avoids applying feedback while the pendulum is held. The firmware stops a motor trial when a relevant safety limit is triggered. These limits include actual or predicted travel-limit violations, excessive balancing angle or swing-up energy, loss of computer communication, a delayed control loop, invalid encoder transitions, a stalled cart, and motion in the wrong direction. Some checks apply only in certain modes or when the motor input is large enough. Software protection does not replace the physical motor power cutoff.
+
+MATLAB generates the controller parameters used by the firmware. Motor functions remain locked until a valid parameter file is installed. The computer records the sensor values, estimated states, $u_m$, $u_{\mathrm{eff}}$, $u$, operating mode, and actual control period in CSV files. Each control-trial index includes the parameter identifier and stopping reason, including those of failed trials. \TODO{Report the parameter identifier and measured mean and maximum control periods of the final tests.}
+
+
+% ==========================================================================
+% Target length: about 3 pages.
+% For every result: state the condition, report the value, explain it with
+% evidence, and compare it with the target. Label untested causes as possible.
+\section{Result and Analysis}
+
+\subsection{Parameter Identification}
+
+Fig.~\ref{fig:identification} compares the identified models with measured data. Data used for validation are excluded from the motor parameter fit. \TODO{Report the fitting and validation errors, repeatability, dependence on cart position, and comparison between $c$ and $\omega^2/g$. Explain how these results support or limit the model in Section~II.}
+
+\begin{figure}[htbp]
+\centerline{\reportfig{\linewidth}{figures/kalibrasi/identification}{Measured and modelled free-swing and held-out motor responses, with English labels and units.}}
+\caption{Comparison of identified models and measured data.}
+\label{fig:identification}
+\end{figure}
+
+\subsection{Open-Loop Response}
+
+The open-loop disturbance tests are performed without a controller and with the motor off. The pendulum is released near the upright position in one test and disturbed around the hanging position in another. Fig.~\ref{fig:openloop} shows both responses. Separate motor step tests measure the cart response to a fixed duty cycle without feedback. \TODO{Report the repetitions, initial angles, disturbance method, and fall or decay measurements. Compare them with the nonlinear model. Compare the near-upright growth rate with \eqref{eq:openloop_poles} only within the valid small-angle range.}
+
+\begin{figure}[htbp]
+\centerline{\reportfig{\linewidth}{figures/eksperimen/openloop_response}{Measured upright fall and disturbed hanging response, with simulations and the disturbance time.}}
+\caption{Open-loop responses to a release near upright and a disturbance while hanging.}
+\label{fig:openloop}
+\end{figure}
+
+\subsection{Closed-Loop Balancing and Disturbance Response}
+
+C1 and C2 are compared using the same LQR gain, duty limit, initial-angle range, disturbance procedure, and test duration. \TODO{State these conditions, the number of trials, and how the disturbance size and start time were measured.} Fig.~\ref{fig:balancing} and Table~\ref{tab:experiment} show the results. All valid trials are included in the success rate, including those that failed.
+
+% Use the Task 5 metric definitions and the same analysis window. Report the
+% mean, standard deviation, and number of trials, not only the best trial.
+\begin{figure*}[htbp]
+\centerline{\reportfig{\textwidth}{figures/eksperimen/balancing_comparison}{Experimental C1 and C2 disturbance responses: angle, cart position with limits, and duty cycle.}}
+\caption{Experimental balancing responses to a disturbance.}
+\label{fig:balancing}
+\end{figure*}
+
+\begin{table}[htbp]
+\caption{Experimental Controller Comparison}
+\begin{center}
+\begin{tabular}{|l|c|c|}
+\hline
+\textbf{Metric} & \textbf{C1} & \textbf{C2} \\
+\hline
+Successful balancing trials & \TODO{n/N} & \TODO{n/N} \\
+Settling time (s) & \TODO{mean, SD} & \TODO{mean, SD} \\
+Peak $|\phi|$ (degrees) & \TODO{mean, SD} & \TODO{mean, SD} \\
+RMS of $\phi$ (degrees) & \TODO{mean, SD} & \TODO{mean, SD} \\
+Steady-state angle error (degrees) & \TODO{mean, SD} & \TODO{mean, SD} \\
+Steady-state cart error (mm) & \TODO{mean, SD} & \TODO{mean, SD} \\
+Peak $|x|$ (mm) & \TODO{mean, SD} & \TODO{mean, SD} \\
+RMS of $u$ & \TODO{mean, SD} & \TODO{mean, SD} \\
+Time at duty limit (\%) & \TODO{mean, SD} & \TODO{mean, SD} \\
+Successful swing-up trials & \TODO{n/N} & \TODO{n/N} \\
+Capture time (s) & \TODO{mean, SD} & \TODO{mean, SD} \\
+\hline
+\end{tabular}
+\label{tab:experiment}
+\end{center}
+\end{table}
+
+\TODO{Compare C1 and C2 with each specification in Table~\ref{tab:specs}, including targets that were not met. Use the logged velocities and inputs to explain differences in delay, noise, or model error. The logs contain no independent velocity measurement, so do not call either estimate the true velocity.}
+
+\subsection{Swing-Up and Capture}
+
+Fig.~\ref{fig:swingup} shows the complete motion from the hanging position to balancing. \TODO{Report the energy, switching time, recaptures, cart travel, and balancing duration for both controllers. Explain failed trials using the stopping reason, capture condition, input limit, or travel limit. Use the same initial conditions and number of trials for both controllers.}
+
+\begin{figure}[htbp]
+\centerline{\reportfig{\linewidth}{figures/eksperimen/swingup_response}{Measured angle, normalized energy, cart position, duty, and capture time.}}
+\caption{Experimental swing-up and transition to balancing.}
+\label{fig:swingup}
+\end{figure}
+
+\subsection{Simulation and Experimental Comparison}
+
+Fig.~\ref{fig:sim_exp} compares simulation and experiment under matched conditions. \TODO{Report the error metrics for angle, cart position, and duty. State the initial states, input limits, and disturbance used in the simulation. Discuss differences in friction, actuator response, pendulum reaction, sensing, and timing. Label each proposed cause as tested or possible.}
+
+\begin{figure}[htbp]
+\centerline{\reportfig{\linewidth}{figures/eksperimen/simulation_vs_experiment}{Matched simulation and experimental responses of C1 and C2.}}
+\caption{Comparison of simulated and experimental responses.}
+\label{fig:sim_exp}
+\end{figure}
+
+\subsection{Performance Under Different Conditions}
+
+\TODO{Compare performance across at least two relevant test conditions, such as initial angles, disturbance sizes or directions, cart positions, or repeated runs over time. Report the number of trials and all failures. Do not attribute a difference to the controller if another condition also changed.}
+
+\subsection{Design Recommendations}
+
+\TODO{Give two or three recommendations. For each one, state the measured limitation, the proposed change to the controller or plant, and the test that would show whether it helps. Do not claim an improvement before testing it.}
+
+
+% ==========================================================================
+% Target length: about 0.25 page. Write this section last.
+% Do not add new results, figures, or claims that Section V does not support.
+\section{Conclusion}
+
+\TODO{Summarize the validated model and stability results. State whether C1 and C2 achieved swing-up and balancing and met each specification. Give the main measured difference between the controllers, the most important limitation, and the highest-priority improvement.}
+
+% Optional, if applicable. Use the American spelling "Acknowledgment".
+% \section*{Acknowledgment}
+
+
+
+% ==========================================================================
+% Metadata checked against Crossref on 29 November 2026.
+% Keep the entries in order of first citation. Add a source only after reading
+% the part used and checking its metadata on the publisher's page.
+% Read each source and confirm that it supports its citation before submission.
+% astrom2000: another source lists different page numbers. Check the publisher's
+% page before submission.
+\begin{thebibliography}{00}
+\bibitem{astrom2000} K. J. {\AA}str{\"o}m and K. Furuta, ``Swinging up a pendulum by energy control,'' \textit{Automatica}, vol. 36, no. 2, pp. 287--295, Feb. 2000, doi: 10.1016/S0005-1098(99)00140-5.
+\bibitem{chatterjee2002} D. Chatterjee, A. Patra, and H. K. Joglekar, ``Swing-up and stabilization of a cart--pendulum system under restricted cart track length,'' \textit{Syst. Control Lett.}, vol. 47, no. 4, pp. 355--364, Nov. 2002, doi: 10.1016/S0167-6911(02)00229-3.
+\bibitem{luenberger1971} D. Luenberger, ``An introduction to observers,'' \textit{IEEE Trans. Autom. Control}, vol. 16, no. 6, pp. 596--602, Dec. 1971, doi: 10.1109/TAC.1971.1099826.
+\bibitem{olsson1998} H. Olsson, K. J. {\AA}str{\"o}m, C. Canudas de Wit, M. G{\"a}fvert, and P. Lischinsky, ``Friction models and friction compensation,'' \textit{Eur. J. Control}, vol. 4, no. 3, pp. 176--195, 1998, doi: 10.1016/S0947-3580(98)70113-X.
+\end{thebibliography}
+
+
+\end{document}
