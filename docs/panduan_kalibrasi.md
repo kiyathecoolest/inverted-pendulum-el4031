@@ -1,0 +1,327 @@
+# Panduan Kalibrasi Pendulum
+
+Panduan ini menjelaskan cara **mencari setiap nilai**: rumusnya, langkah di lab, program yang dipakai, dan syarat datanya layak dipakai. Jangan mengisi nilai yang belum diukur dengan tebakan.
+
+## 1. Pembagian tugas program
+
+```
+Laptop                                   ESP32
+tools/lab.py  ── perintah, heartbeat ──► firmware/kalibrasi/kalibrasi.ino ──► L298N ──► motor
+      ▲                                        │
+      └──────── data mentah (checksum) ◄───────┴──── 2 encoder
+      │
+      ▼
+data/<sesi>/*.csv ──► matlab/identifikasi.m ──► hasil/parameter.json
+                                                      │
+                                                      ▼
+                                 matlab/simulasi_swingup.m ──► hasil/rancangan.json
+```
+
+| Program | Tugas |
+|---|---|
+| `firmware/kalibrasi/kalibrasi.ino` | Menggerakkan motor, membaca encoder 500 kali/detik, menjalankan pengaman. **Tidak menghitung parameter.** |
+| `tools/lab.py` | Memandu uji, mengirim heartbeat, memeriksa data, menyimpan CSV |
+| `matlab/identifikasi.m` | Menghitung parameter dan membandingkan model dengan data |
+| `matlab/simulasi_swingup.m` | Merancang C1 dan C2, lalu menyimulasikan swing-up + balancing |
+
+Setelah parameter terukur, lanjut ke `docs/panduan_kendali.md`. Motor di firmware kendali terkunci sampai hasil rancangan diekspor dari MATLAB.
+
+## 2. Konvensi
+
+| Besaran | Definisi |
+|---|---|
+| $x$ | 0 di ujung A, positif ke arah B. Ujung A dan B dipilih dan **diberi label** oleh tim |
+| $\theta$ | **0 menggantung, $\pm\pi$ tegak** |
+| $\theta$ positif | Saat batang menggantung, ujung bawahnya didorong ke arah **+x (B)** |
+| $\phi$ | $\phi=\mathrm{wrap}(\theta-\pi)$, dipakai hanya di dekat posisi tegak |
+| Duty $u$ | $-1$ sampai $1$; positif menggerakkan cart ke arah **+x** |
+
+Definisi θ ini **tidak bergantung dari sisi mana alat dilihat**, jadi lebih aman daripada "searah/berlawanan jarum jam". Tanda sebenarnya dicari di alat (menu 1 dan 6), lalu **dicek lagi secara otomatis** dari data gerak (bagian 4.8).
+
+**Mengapa perlu `wrap`?** $+180°$ dan $-180°$ adalah posisi fisik yang sama. Misalnya $\theta=-179°$:
+- Tanpa `wrap`: $-179°-180°=-359°$. Controller mengira errornya sangat besar.
+- Dengan `wrap`: $+1°$, sesuai keadaan sebenarnya.
+
+### Persamaan dalam θ
+$$\ddot\theta=-\omega^2\sin\theta-b\dot\theta-f_p\,\mathrm{sgn}(\dot\theta)-c\cos\theta\,\ddot x$$
+
+$$E_n=\frac{\dot\theta^2}{2\omega^2}-\cos\theta-1,\qquad \dot E_n\approx-\frac{\ddot x\,\dot\theta\cos\theta}{g}\quad\text{(tanpa redaman, } c=\omega^2/g)$$
+
+$E_n=-2$ saat diam menggantung dan $E_n=0$ saat diam tegak. Untuk **menambah** energi, $\ddot x$ harus berlawanan tanda dengan $\dot\theta\cos\theta$. Di dekat posisi tegak persamaannya menjadi $\ddot\phi\approx\omega^2\phi+c\ddot x$ (redaman diabaikan), sama seperti model state-space untuk balancing.
+
+## 3. Persiapan
+
+### 3.1 Keselamatan
+- Siapkan **pemutus daya motor fisik**. Spasi, Ctrl+C, dan USB bukan pengganti pemutus daya.
+- Satu orang memegang laptop, satu orang siap memutus daya. Jauhkan tangan, rambut, dan kabel dari jalur cart.
+- **Menu 1–5 dan 10: daya motor MATI.** Menu 6–8: daya motor menyala. Matikan lagi dayanya sebelum menyentuh cart.
+- **Encoder cart yang rusak tidak bisa digantikan program.** Pada uji arah dan deadzone, duty naik perlahan sampai ada gerakan terbaca. Jika encoder cart mati, cart bisa bergerak tanpa terdeteksi. **Begitu cart terlihat bergerak tetapi uji tidak berhenti, putus daya.** Jangan lanjut ke menu 6 jika menu 1–3 belum benar.
+
+Pengaman di firmware:
+
+| Kondisi | Akibat |
+|---|---|
+| Titik nol, batas, atau arah belum diatur | Uji motor ditolak |
+| Cart akan melewati batas A **atau** B menurut posisi, kecepatan, dan TSTOP | Motor direm (`BATAS_PREDIKSI`) |
+| Cart bergerak ke arah yang salah | Direm; uji motor terkunci sampai menu 6 diulang |
+| Uji step: count tidak berubah cukup selama 150 ms | Direm (`MACET`) |
+| Laptop tidak mengirim heartbeat selama 300 ms | Direm (`HEARTBEAT_PUTUS`) |
+| Duty melebihi CAP (awal 0,47) | Uji step ditolak; uji lain berhenti menaikkan duty di CAP |
+
+### 3.2 Kelistrikan (motor mati, ukur dengan multimeter)
+1. Ukur **tegangan sinyal** encoder (kanal A dan B). Sinyal ke ESP32 **tidak boleh lebih dari 3,3 V**. Jika lebih, jangan disambungkan; gunakan rangkaian penurun tegangan yang sesuai.
+2. Untuk encoder *open-collector*, pasang pull-up eksternal **ke 3,3 V**. GPIO36 dan GPIO39 tidak punya pull-up internal. Tipe output encoder harus dicek dari label/datasheet.
+3. Pastikan GND ESP32, driver, encoder, dan catu daya motor terhubung.
+4. Lepas jumper **ENA** di modul L298N, jika ada, agar PWM dari ESP32 berfungsi.
+5. Catat tipe komponen, tegangan catu daya tanpa beban, dan tegangan saat motor bergerak.
+
+### 3.3 Perangkat lunak
+1. Di Arduino IDE, buka `firmware/kalibrasi/kalibrasi.ino` dan pilih board yang **sesuai label ESP32 kalian**. Matikan daya motor, lalu upload. Catatan: saat firmware di-upload atau ESP32 di-reset, keadaan pin motor belum tentu aman. **Daya motor harus mati.**
+2. Tutup Serial Monitor, karena port hanya bisa dipakai satu program.
+3. Dari folder utama repo (`inverted-pendulum-el4031`), pasang pyserial sekali saja:
+   ```powershell
+   python -m pip install pyserial
+   ```
+4. Jalankan (ganti `COM5` dan nama sesi):
+   ```powershell
+   python tools/lab.py COM5 --sesi 2026-12-02_alat1
+   ```
+
+**Gunakan nama sesi berbeda untuk setiap alat.** Di log lama, dua uji pertama ternyata berasal dari alat lain yang rusak, sehingga datanya tercampur. Pakai sesi baru juga jika mekanik, skala, atau kabel berubah.
+
+Jangan menutup `lab.py` di tengah pengambilan data. Membuka port biasanya me-reset ESP32, sehingga **titik nol, batas, dan tanda hilang**. Jika itu terjadi, ulangi menu 1, 2, dan 6. Menu 5 selalu mengatur ulang θ = 0. CAP dan TSTOP juga kembali ke nilai awal.
+
+## 4. Cara mencari setiap nilai
+
+Urutan: **1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 → 10**. Menu 9 dipakai untuk menaikkan CAP. Setelah menu 3–5, kalian sudah bisa menjalankan MATLAB untuk memeriksa data awal sebelum menyalakan motor.
+
+### 4.1 Tanda encoder — menu 1
+**Dicari:** tanda `sx` dan `st`, supaya arah di program sama dengan konvensi.
+
+1. Geser cart ke arah B, 3 kali.
+2. Dorong ujung bawah batang ke arah B sekitar 20° dan tahan, 3 kali.
+
+Program menghitung $s=+1$ jika count bertambah dan $s=-1$ jika berkurang. **Layak jika** ketiga percobaan punya tanda sama dan perubahannya minimal 20 count. Jika tandanya berubah-ubah, periksa kabel kanal A/B, jangan membalik tanda di program.
+
+### 4.2 Rel dan batas aman — menu 2
+**Dicari:** panjang rel, batas aman, dan titik tengah.
+
+1. Dorong cart pelan ke ujung A sampai mentok. Posisi ini menjadi $x=0$.
+2. Geser ke B sampai cart mulai terasa **ringan** → `aman_A`.
+3. Geser terus, lalu berhenti **tepat sebelum terasa berat** → `aman_B`.
+4. Dorong ke ujung B → `ujung_B`.
+5. Kembali ke ujung A sebanyak 3 kali untuk melihat pengulangan titik nol.
+
+$$x_{ref}=\frac{x_{aman,A}+x_{aman,B}}2,\qquad X=\frac{x_{aman,B}-x_{aman,A}}2$$
+
+Batas aman **bukan** ujung fisik rel. Di ujung, cart macet dan motor tidak bisa mengeluarkannya tanpa bantuan tangan. Jika ragu, pilih batas yang lebih dalam. Sebaiknya perbaiki dulu penyebab macet (kelurusan rel, sabuk, pulley, bearing, kotoran), karena tiap mm rel sangat berguna untuk swing-up dan balancing.
+
+### 4.3 Skala cart — menu 3
+**Dicari:** meter per count ($k_x$).
+
+1. **Jangan mulai tanpa penggaris.** Tempel penggaris di rel dan pilih satu garis tepi cart sebagai penunjuk.
+2. Pilih minimal 5 posisi yang tersebar. Di setiap posisi: **geser cart, baca penggaris, ketik angkanya dalam mm (bukan nomor titik), lalu Enter**. Angka harus **membesar ke arah B**.
+3. Ambil data maju lalu mundur, minimal 2 putaran, untuk melihat pengaruh backlash.
+
+MATLAB mencari garis terbaik: $x_{penggaris}=k_x\cdot count+x_0$. $x_0$ dipakai karena nol penggaris tidak harus sama dengan ujung A.
+
+Program dan MATLAB **menolak** data jika:
+- angka penggaris atau count tidak berubah;
+- count tidak bertambah saat angka penggaris membesar;
+- sisa terbesar melebihi **1 mm dan juga 5% rentang pengukuran**. Batas ini hanya untuk menemukan data yang jelas salah, **bukan batas kelayakan**.
+
+Jika ditolak di menu 3, data disimpan di `titik_skala_x_gagal.csv` dan **tidak dipakai MATLAB**. Data yang terputus di tengah, misalnya karena Ctrl+C, juga disimpan di sana. Perbaiki penyebabnya, lalu ulangi menu 3. Jika programnya tertutup, atau data baru tidak cocok dengan titik yang sudah tersimpan, gunakan **sesi baru**. Jika count tetap sama padahal cart digeser, **jangan lanjut ke uji motor**.
+
+**Layak jika** ada minimal 5 posisi dan sisa terbesar ≤ 1 mm. Jika sisanya lebih, cek cara membaca penggaris, selip, dan backlash. Rumus lama `27.5/981.84` tidak dipakai. Jangan mengulang menu 2 di tengah pengambilan menu 3, karena titik nolnya bisa bergeser.
+
+### 4.4 Skala sudut — menu 4
+**Dicari:** radian per count ($k_\theta$).
+
+1. Tahan cart dan tentukan tanda acuan. **Arah +** berarti ujung bawah batang **mulai** bergerak ke B.
+2. Saat program menanyakan jumlah putaran, ketik angkanya saja (misalnya 5). **Jangan putar batang dulu.**
+3. Ikuti langkah berikut. Tepatkan batang di tanda, baru tekan Enter. Contoh untuk 5 putaran:
+
+   | Langkah | Yang dilakukan | Posisi dari awal |
+   |---|---|---|
+   | 0 | Tepatkan batang di tanda acuan | 0 |
+   | 1 | Putar **5 kali ke arah +** | +5 |
+   | 2 | Putar **balik 5 kali ke arah −** | 0 |
+   | 3 | Putar **5 kali lagi ke arah −** | −5 |
+   | 4 | Putar **balik 5 kali ke arah +** | 0 |
+
+   **Target dihitung dari posisi awal, bukan putaran tambahan.** Kembali ke 0 berarti batang harus diputar balik; jangan hanya tekan Enter.
+4. Jika salah putar, ketik `u` lalu Enter untuk mengulang dari awal. Jika langkah terakhir sudah telanjur di-Enter, ambil percobaan baru.
+5. Ambil minimal **2 percobaan yang layak**.
+
+Setiap percobaan punya nomor sendiri. Data dari percobaan yang gagal atau dibatalkan **tetap disimpan**, tetapi tidak dipakai MATLAB. Data sesi lama tetap bisa diperiksa MATLAB, tetapi percobaan baru harus memakai **sesi baru**.
+
+$$k_\theta=\frac{2\pi N}{\Delta count}$$
+
+Memakai 5 putaran memperkecil pengaruh kesalahan menepatkan tanda dibanding 1 putaran. Untuk memeriksa satu percobaan, count/putaran dihitung dari selisih count di $+N$ dan $-N$, dibagi $2N$. Untuk nilai akhir, MATLAB mencocokkan satu garis melalui nol ke semua percobaan yang layak.
+
+**Satu percobaan layak jika** kelima langkah lengkap, count bertambah ke arah +, dan error tiap langkah ≤ **0,05 putaran (18°)**. Batas ini hanya untuk menemukan salah putar, **bukan ukuran ketelitian**, jadi tetap tepatkan batang di tanda. Jika hasil antar percobaan berbeda lebih dari 2%, skala sudut dianggap belum terukur.
+
+Salah hitung yang selalu sama **tidak terdeteksi**, misalnya selalu memutar 10 kali saat diminta 5. Karena itu, bandingkan juga dengan label encoder: pada mode 4×, hasilnya 4 × PPR jika encoder terpasang langsung di poros batang.
+
+### 4.5 ω, redaman, dan posisi nol — menu 5
+**Dicari:** $\omega$, $b$, $f_p$, dan konsistensi posisi diam. Data ini juga memberi $c=\omega^2/g$ dan periode sudut kecil $T=2\pi/\omega$.
+
+**Mengunci cart:** duty 0 belum tentu mengunci cart. **Matikan daya motor**, lalu klem cart ke rel atau rangka. Jangan menjepit sabuk atau batang. Firmware merekam **kedua encoder**, dan MATLAB menolak data jika cart bergeser lebih dari 0,5 mm. Lihat juga secara langsung, karena encoder yang terlepas pun akan terbaca diam.
+
+1. Diamkan batang, lalu Enter. Posisi ini menjadi $\theta=0$.
+2. Simpangkan **10–15°** dan **tahan**, lalu Enter.
+3. Setelah muncul `MEREKAM`, tahan sekitar 1 detik, lalu lepaskan **tanpa mendorong**.
+4. Setelah perekaman selesai, tunggu batang berhenti **sendiri**, baru tekan Enter. Ini untuk mengecek gesekan di titik nol.
+5. Ulangi 5 kali, dengan sisi simpangan bergantian.
+
+**Perbedaan dari cara lama:** skrip lama bisa mulai menghitung saat batang masih dipegang. Skrip baru mencari kapan batang dilepas, **membuang setengah ayunan pertama**, lalu mencocokkan model nonlinear berikut ke semua titik data:
+$$\ddot\theta=-\omega^2\sin\theta-b\dot\theta-f_p\,\mathrm{sgn}(\dot\theta)$$
+
+Di kode, `sgn` dihaluskan dengan `tanh`. Periode tiap siklus juga ditampilkan, sehingga siklus yang terlewat langsung terlihat.
+
+**Layak jika** periode antar siklus konsisten (simpangan baku ≤ 2%), model dan data berhimpit di `ayun.png`, dan ω antar ulangan mirip. Teori batang seragam 0,32 m (T = 0,9266 s) hanya **pembanding**. Jika berbeda jauh tetapi datanya konsisten, cek panjang dari poros, distribusi massa, dan bagian lain yang ikut berputar. Jangan mengganti hasil ukur dengan nilai teori.
+
+Perbedaan posisi diam juga penting. Jika posisi diam berbeda-beda karena gesekan, titik tegak ikut bergeser dan cart bisa ikut menjauh dari tengah.
+
+### 4.6 Arah motor — menu 6
+**Dicari:** tanda `sm`, supaya duty positif menggerakkan cart ke +x. Letakkan cart di **tengah** batas aman.
+
+Duty dinaikkan perlahan (0,2 per detik), dan motor direm setelah cart bergerak 40 count. Kedua arah harus diuji:
+
+| Hasil | Tindakan |
+|---|---|
+| Keduanya benar | Selesai |
+| Keduanya salah | Program membalik tanda motor, lalu menguji ulang. **Kabel tidak diubah.** |
+| Hanya satu yang salah | Berhenti. Cek IN1/IN2, driver, dan encoder |
+| `TIDAK_BERGERAK` | Cek daya, jumper ENA, kabel, mekanik, dan encoder. Baru setelah itu naikkan CAP sedikit demi sedikit (menu 9) |
+
+### 4.7 Deadzone, motor, gesekan, dan jarak berhenti — menu 7 dan 8
+
+**Ada dua jenis deadzone:**
+
+| Simbol | Arti | Sumber data |
+|---|---|---|
+| $u_b$ | Input saat cart **mulai** bergerak dari diam | Menu 7 |
+| $u_c$ | Pengurang input saat cart **sudah** bergerak | Menu 8 |
+
+**Menu 7 — $u_b$:** pilih minimal 5 posisi di daerah aman, dengan 5 ulangan per arah. Duty naik 0,13 per detik; MATLAB mengambil nilainya saat cart sudah bergerak 12 count. Skrip juga menguji pengaruh posisi dengan *leave-one-out*. **Pakai kompensasi berdasarkan posisi hanya jika skrip menunjukkan bukti dan hasilnya terulang pada data baru.** Data `TIDAK_BERGERAK` tidak ikut rata-rata, sehingga hasilnya bisa terlihat lebih kecil dari kenyataan. Perbaiki mekanik atau persempit batas aman, lalu ulangi.
+
+**Menu 8 — $K$, $u_c$, $\tau$, dan delay.** Dengan $u$ = besar duty, modelnya:
+
+$$\dot v=\frac{K(u-u_c)-v}{\tau}\quad\Rightarrow\quad x(t)=K(u-u_c)\left[s-\tau\left(1-e^{-s/\tau}\right)\right],\qquad s=\max(t-t_d,0)$$
+
+$x$ di sini adalah jarak dari posisi awal. Program mencocokkan **posisi**, bukan kecepatan yang sangat terpengaruh kuantisasi encoder. Kecepatan maksimum diperkirakan dengan $v_{maks}=K(1-u_c)$. Jika duty 1 belum diuji, angka ini **ekstrapolasi**.
+
+1. Pilih minimal **3 nilai duty** di atas $u_b$, dari kecil ke besar. Dua level adalah minimum untuk memisahkan $K$ dan $u_c$.
+2. Mulai dengan duty paling kecil dan waktu singkat, misalnya 150–200 ms. Baru perpanjang atau naikkan duty jika jarak berhenti aman.
+3. Ambil minimal **3 ulangan** per duty dan arah. Jalankan dua rangkaian: **direm** untuk jarak berhenti, dan **dilepas (coast)** untuk gesekan. Pada rangkaian coast, motor harus mati karena waktu habis, bukan karena batas. Pakai waktu singkat dan sediakan ruang berhenti yang cukup.
+4. **Tunggu batang benar-benar diam sebelum setiap uji.** Data yang sama dipakai untuk mencari $c$.
+5. Naikkan CAP bertahap di menu 9. **Jangan langsung ke 1.**
+
+**Cek hasil:** ulangan terakhir tiap kelompok tidak dipakai untuk fitting, hanya untuk **validasi**. Lihat `motor.png`, RMSE, dan R². Jika error validasi lebih dari 2× error fitting, model belum bisa dipercaya. R² yang tinggi saja belum cukup, karena posisi selalu bertambah. Cek juga apakah error membesar di posisi atau duty tertentu.
+
+**Jarak berhenti:** MATLAB membandingkan jarak pengereman dengan kecepatan saat motor dihentikan, lalu menyarankan TSTOP (faktor aman 1,5 + 20 ms, minimum 80 ms). Saran ini hanya berlaku untuk kecepatan yang sudah diuji. Naikkan duty dengan TSTOP lama, dan **jangan kurangi TSTOP** hanya karena hasil pada duty rendah.
+
+**Gesekan:** setelah motor dilepas, $\dot v=-f_c-f_vv$. Lalu:
+
+$$\rho=\frac{f_c}{K u_c/\tau}$$
+
+- $\rho\approx1$: $u_c$ terutama berasal dari **gesekan**, jadi kompensasinya mengikuti arah **gerak** cart.
+- $\rho\approx0$: $u_c$ terutama berasal dari **driver**, jadi kompensasinya mengikuti arah **input**.
+
+Ini penting karena kompensasi yang salah arah bisa membuat cart bergetar atau mendorong terlalu kuat saat berbalik arah. Rumus ini adalah pendekatan. Jika $\rho$ di luar 0–1, periksa data dan modelnya dulu.
+
+### Mengapa duty, bukan nilai PWM?
+Semua input motor dinyatakan sebagai **duty cycle** $u\in[-1,1]$, termasuk $u_b$, $u_c$, CAP, dan batas teruji. Nilai timer hanya dipakai di fungsi `motor()` pada firmware:
+
+$$n=\mathrm{round}(|u|\cdot 2^{B}),\qquad u_{\text{timer}}=\mathrm{sign}(u)\,\frac{n}{2^{B}}$$
+
+$B$ adalah jumlah bit PWM. Driver ESP32 mengubah $n=2^B-1$ menjadi 100%, jadi nilai itu dihindari. Duty di log adalah **$u_{\text{timer}}$**, yaitu duty sebenarnya setelah pembulatan, dan nilai inilah yang dipakai MATLAB.
+
+Dengan duty, rumus dan gain tidak bergantung pada resolusi PWM. Namun, deadzone tetap bisa berubah jika **frekuensi PWM, tegangan catu daya, atau driver** berubah. Karena itu, menu 1 menyimpan frekuensi (saat ini 1000 Hz) dan resolusinya (8-bit = 256 tingkat). Firmware kendali **tidak bisa dikompilasi** jika frekuensi atau resolusinya berbeda. Jika salah satunya diubah, ulangi kalibrasi.
+
+**Pengaruh batang terhadap cart (opsional, disarankan):** ulangi sebagian uji step **tanpa batang** di sesi terpisah, tanpa perubahan lain. Sesi ini juga perlu menu 1, 2, 3, 4, dan 6. Lewati menu 5. Bandingkan $K$, $u_c$, dan $\tau$. Jika perbedaannya lebih besar dari sebaran antar ulangan, model satu arah di simulasi belum cukup, sehingga perlu model dua arah.
+
+### 4.8 c dan pengecekan tanda θ — dihitung dari menu 8
+**Dicari:** pengaruh percepatan cart terhadap batang. Saat cart mulai dipercepat ke +x dari keadaan diam, batang yang menggantung harus tertinggal ke arah −x:
+
+$$\ddot\theta(0)=-c\,\ddot x(0)\quad\Rightarrow\quad\theta\text{ awalnya menjadi negatif}$$
+
+Percepatan dari encoder sangat terpengaruh noise. Karena itu, MATLAB memakai $r=\dot\theta+c\cos\theta\,v$, sehingga hanya butuh **kecepatan** cart:
+
+$$\dot\theta=r-c\cos\theta\,v$$
+$$\dot r=-\omega^2\sin\theta-b\dot\theta-f_p\,\mathrm{sgn}(\dot\theta)-c\sin\theta\,\dot\theta v$$
+
+| Hasil | Arti |
+|---|---|
+| $c>0$ dan selisih dari $\omega^2/g$ ≤ 10% | Tanda dan skala saling cocok |
+| $c>0$, selisih > 10% | Cek skala, klem saat uji ayun, dan selip |
+| **$c\le0$** | **Tanda x dan θ tidak cocok. Ulangi menu 1, jangan lanjut ke balancing** |
+
+Jadi tanda θ dicek **dua kali**: dengan dorongan tangan dan dengan gerakan motor.
+
+### 4.9 Hitungan encoder yang hilang — menu 10
+Setelah uji motor, **matikan daya motor**, lalu dorong cart lagi ke ujung A dengan cara yang sama. Hasilnya harus berada di dalam sebaran `nol_ulang` dari menu 2. Jika tidak, encoder mungkin kehilangan hitungan atau sabuk selip. Perhatikan juga angka **transisi ilegal** setelah setiap uji; seharusnya 0. Angka 0 saja **belum membuktikan** tidak ada hitungan yang hilang, jadi menu 10 tetap diperlukan.
+
+## 5. Mengolah data di MATLAB
+
+Buka folder `matlab` di repo ini dengan MATLAB:
+
+```matlab
+P = identifikasi('../data/2026-12-02_alat1');
+```
+
+Hasilnya ada di `data/<sesi>/hasil/`: `parameter.json`, `ayun.png`, `deadzone.png`, `motor.png`, dan `kopling.png`. **Periksa setiap grafik dan peringatan merah.** Parameter yang belum punya data akan muncul di `BELUM DIUKUR`, tidak diisi otomatis.
+
+Setelah lengkap:
+
+```matlab
+simulasi_swingup('../data/2026-12-02_alat1/hasil/parameter.json');
+```
+
+Untuk belajar sebelum ada data (semua angkanya **karangan**):
+
+```matlab
+simulasi_swingup('contoh');         % rel contoh
+simulasi_swingup('contoh', 0.058);  % setengah rel 58 mm
+```
+
+Simulasi bisa memakan waktu beberapa menit. Programnya:
+1. Merancang C1 (DLQR + EMA) dan C2 (DLQR + observer), lalu mengecek pole **sistem lengkap**.
+2. Menguji balancing dari dekat posisi tegak dengan gangguan dari kedua arah.
+3. Mencari parameter swing-up yang berhasil untuk C1 **dan** C2, lalu mengujinya dengan 8 variasi parameter (ω ±3%, K ±10%, $u_c$ ±10%, redaman 2×, τ 1,3×).
+4. Menampilkan waktu menangkap batang, jarak cart, dan duty.
+
+Duty dibatasi sampai **nilai tertinggi yang teruji di kedua arah**. Simulasi juga memakai batas jarak berhenti (TSTOP) dan batas energi seperti di firmware. Pengaman lain tidak disimulasikan.
+
+Swing-up memakai target posisi cart:
+
+$$x_r=A\,\mathrm{sat}(-3E_n)\,\mathrm{sgn}(\dot\theta_p\cos\theta_p),\qquad u_{model}=\frac{k_p(x_r-x)}K$$
+
+$x$ diukur dari tengah rel, dan $\theta_p,\dot\theta_p$ adalah prediksi sesaat ke depan. Pindah ke balancing terjadi jika $|\phi|$ kecil, posisi cart aman, dan:
+
+$$\left|\phi+\frac{\dot\phi}\omega-\frac{c\,v}{\omega(1+\omega\tau)}\right|<0{,}7\,\frac{c\,v_{maks}}{\omega(1+\omega\tau)}$$
+
+**Batas simulasi:** model cart tidak dipengaruhi balik oleh batang, dan efek delay motor, sabuk lentur, serta noise selain kuantisasi belum dimodelkan. Delay dari identifikasi juga belum dipakai. Berhasil di simulasi adalah **syarat untuk mulai mencoba**, bukan jaminan di alat.
+
+## 6. Rencana sesi lab
+
+| Waktu | Pekerjaan | Boleh lanjut jika |
+|---|---|---|
+| **Rabu, 2 Des** | Foto label dan wiring, cek kelistrikan, menu 1–5, lalu `identifikasi` | Skala, rel, dan ayunan layak |
+| **Rabu, jika semua syarat terpenuhi** | Menu 6 | Kedua arah benar |
+| **Kamis, 3 Des** | Menu 7–10, lalu `identifikasi` | $c>0$ dan sesuai, validasi motor layak, jarak berhenti aman |
+| **Setelah data lengkap** | `simulasi_swingup` dengan parameter terukur | C1 dan C2 berhasil dan tahan terhadap variasi |
+| **Sabtu–Minggu, 5–6 Des** | Ulangi data yang lemah; uji firmware kendali dengan motor mati, lalu balancing | Pemeriksaan sebelumnya lulus |
+
+## 7. Catatan untuk laporan
+
+Simpan untuk setiap parameter: metode, jumlah ulangan, rata-rata ± simpangan baku, grafik model vs data, RMSE fitting, dan RMSE validasi. Simpan juga data yang gagal beserta alasannya. Rubrik meminta pengujian tiap komponen, data CSV, dan alasan teknis dari hasil uji:
+
+| Komponen | Bukti |
+|---|---|
+| Encoder cart | Menu 1, 3, dan 10 |
+| Encoder sudut | Menu 1, 4, dan 5 |
+| Motor + driver | Menu 6, 7, dan 8 |
+| Catu daya | Tegangan tanpa beban dan saat motor bergerak (bagian 3.2) |
+| Sistem cart + batang | Hasil $c$ (bagian 4.8) |
