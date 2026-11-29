@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# MATLAB / Simulink
+*.asv
+*.autosave
+*.slxc
+slprj/
+
+# Hasil kompilasi Arduino
+build/
+
+# Folder data/ SENGAJA tidak diabaikan: CSV hasil uji adalah data historis untuk laporan.
+
+# Rekaman video mentah berukuran besar: simpan di Drive, bukan di GitHub
+video/mentah/*
+!video/mentah/.gitkeep
+video/final/*
+!video/final/.gitkeep
+
+# Berkas sementara LaTeX
+*.aux
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.synctex.gz
+report/*.log
