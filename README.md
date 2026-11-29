@@ -1,165 +1,118 @@
-# Sistem Kendali Cart-Pole Inverted Pendulum (ESP32 & MATLAB)
+# Swing-Up dan Balancing Inverted Pendulum (ESP32, Python, MATLAB)
 
-Repositori ini berisi rancangan pemodelan matematis, analisis _open-loop_, perancangan kontroler **Discrete-Time Linear Quadratic Regulator (DLQR)**, simulasi _closed-loop_ nonlinear, serta implementasi kendali _real-time_ $100\text{ Hz}$ pada mikrokontroler **ESP32** untuk sistem _linear cart-pole inverted pendulum_.
+Tugas Besar EL4031 Sistem Kendali Multivariabel. Targetnya adalah mengayunkan pendulum dari posisi menggantung sampai tegak (**swing-up**), lalu menjaganya tetap seimbang (**balancing**) di rel yang pendek. Ada dua pengendali yang dibandingkan:
 
-Tujuan utama sistem kendali ini adalah menjaga batang pendulum tetap seimbang secara vertikal di titik kesetimbangan atas ($\theta = 180^\circ$) sekaligus menahan posisi kereta (_cart_) tetap berada di titik tengah rel ($x_{\text{ref}} = 6.2\text{ cm}$) pada lintasan fisik yang terbatas ($0.4\text{ cm}$ s.d. $12.0\text{ cm}$).
+- **C1:** DLQR dengan kecepatan dari turunan encoder yang difilter (EMA).
+- **C2:** DLQR dengan *prediction observer*.
 
----
+C1 dan C2 memakai swing-up yang sama. Rencana dan daftar tugas ada di [plan.md](plan.md) dan [todo.md](todo.md).
 
-## 1. Struktur Repositori
+> **Status (29 Nov 2026):** program kalibrasi dan kendali sudah lolos kompilasi ESP32 dan diuji dengan alat tiruan di PC, tetapi **belum diuji di alat asli**. Parameter alat belum diukur, sehingga semua mode motor di firmware kendali **masih terkunci**. Folder yang masih kosong akan diisi pada phase-nya masing-masing.
 
-```text
-inverted-pendulum-el4031/
-├── model_inverted_pendulum.m                  # Tahap 1 & 2: Parameter fisik & model State-Space linear
-├── analisis_open_loop.m                       # Tahap 3: Analisis poles-zeros, doubling time & respon open-loop
-├── perancangan_lqr.m                          # Tahap 4: Pembobotan Bryson & perhitungan gain DLQR (K_d)
-├── simulasi_closed_loop.m                     # Tahap 5: Simulasi nonlinear RK4 + emulasi digital ESP32 100 Hz
-├── ESP32_Pendulum_LQR/
-│   ├── kalibrasi_pendulum/
-│   │   └── kalibrasi_pendulum.ino             # Skrip kalibrasi hardware (deadzone, v_max, tau, inersia)
-│   └── pendulum_lqr_realtime/
-│       └── pendulum_lqr_realtime.ino          # Firmware kendali real-time DLQR 100 Hz untuk ESP32
-└── README.md                                  # Dokumentasi proyek & panduan penyesuaian parameter
+## Struktur folder
+
+| Folder | Isi | Diisi pada | Status |
+|---|---|---|---|
+| `hardware/foto`, `wiring`, `datasheet` | Foto alat dan label, wiring aktual, datasheet | Phase 1 (Task 1–2) | Kosong |
+| `firmware/kalibrasi` | Uji komponen dan pengiriman data mentah | Phase 1 | Siap |
+| `tools/lab.py` | Menu dan pencatat uji kalibrasi | Phase 1 | Siap |
+| `data/<sesi>/` | CSV mentah dan hasil olahan; dibuat otomatis per sesi | Phase 1–4 | Kosong |
+| `matlab/identifikasi.m` | Data CSV → parameter + validasi model | Phase 1 (Task 3) | Siap |
+| `matlab/` (skrip baru) | Analisis open-loop, perbandingan C1/C2, analisis eksperimen | Phase 2–4 | Dibuat saat phase-nya |
+| `matlab/simulasi_swingup.m` | Rancangan C1/C2, swing-up, dan simulasi nonlinear | Phase 2–3 | Siap |
+| `matlab/ekspor_parameter.m` | Pemeriksaan hasil → `firmware/kendali/parameter.h` | Phase 3 | Siap |
+| `matlab/+pendulum/` | Fungsi bersama: model, rancangan, simulator | Semua | Siap |
+| `firmware/kendali` | Open-loop, balancing, swing-up, dan pengaman | Phase 4 | Siap; parameter masih kosong |
+| `tools/kendali.py` | Menu dan pencatat uji kendali | Phase 4 | Siap |
+| `docs/` | Panduan kalibrasi dan kendali; dokumen desain berikutnya | Semua | Sebagian |
+| `report/main.tex` | Laporan IEEE dalam satu file, termasuk daftar pustaka; petunjuk ada di `report/README.md` | Phase 2–5 | Kerangka siap; hasil uji belum diisi |
+| `report/references` | File pendukung daftar pustaka | Phase 2–5 | Kosong |
+| `report/figures/<bagian>` | Grafik final: `kalibrasi`, `model`, `simulasi`, `eksperimen`, `diagram` | Phase 1–5 | Kosong |
+| `video/mentah`, `final` | Rekaman uji; **tidak di-commit** (terlalu besar) | Phase 4–5 | Kosong |
+| `presentation/` | Slide dan asetnya | Phase 5 | Kosong |
+| `submission/` | Berkas akhir yang dikumpulkan, termasuk link video | Phase 5 | Kosong |
+| `arsip/` | Program, model Simulink, dan grafik versi lama | — | Hanya referensi |
+
+Grafik di `data/<sesi>/hasil/` adalah hasil kerja. Salin hanya versi final ke `report/figures/`, supaya laporan tidak tercampur grafik dari sesi lain.
+
+## Konvensi
+
+| Besaran | Definisi |
+|---|---|
+| $x$ | 0 di ujung A, positif ke arah B (ujung rel diberi label A dan B) |
+| $\theta$ | **0 menggantung, $\pm\pi$ tegak**; positif jika ujung bawah batang yang menggantung didorong ke arah +x |
+| $\phi$ | $\mathrm{wrap}(\theta-\pi)$, dipakai untuk balancing di dekat posisi tegak |
+| $u$ | **Duty cycle** $-1$ sampai $1$; positif menggerakkan cart ke +x |
+| $u_b$, $u_c$ | Deadzone duty: saat cart **mulai** bergerak dan saat **sudah** bergerak |
+
+Semua input motor, termasuk deadzone, CAP, log, dan rumus, memakai **duty**, bukan nilai PWM. Nilai timer hanya dipakai di fungsi `motor()` pada firmware. Deadzone tetap bergantung pada frekuensi PWM, catu daya, dan driver. Karena itu, firmware kendali menolak kompilasi jika frekuensi atau resolusi PWM berbeda dari saat kalibrasi.
+
+Tanda encoder dan motor dicari lewat pengujian, bukan diasumsikan.
+
+## Pin ESP32
+
+| Komponen | GPIO | Catatan |
+|---|---|---|
+| L298N `ENA`, `IN1`, `IN2` | 25, 26, 27 | PWM 1000 Hz, 8-bit (256 tingkat duty) |
+| Encoder sudut (`ENCA1`, `ENCA2`) | 33, 32 | Dibaca dalam mode 4× |
+| Encoder cart (`ENCB1`, `ENCB2`) | 39, 36 | Tidak punya pull-up internal; dibaca dalam mode 4× |
+
+Sinyal encoder ke ESP32 **tidak boleh lebih dari 3,3 V**. Ukur dulu sebelum menyambungkannya.
+
+## Cara pakai
+
+> **Keselamatan:** siapkan pemutus daya motor fisik. Matikan daya motor saat upload, saat menyentuh cart, dan pada uji yang tidak memakai motor. Baca panduannya sebelum menyalakan motor.
+
+Pasang pyserial sekali saja. Semua perintah `python` dijalankan dari folder utama repo. Ganti `COM5` dan nama sesi sesuai kondisi kalian:
+
+```powershell
+python -m pip install pyserial
 ```
 
----
+1. **Kalibrasi:** upload `firmware/kalibrasi`, lalu ikuti [docs/panduan_kalibrasi.md](docs/panduan_kalibrasi.md).
 
-## 2. Spesifikasi Perangkat Keras & Pinout ESP32
+   ```powershell
+   python tools/lab.py COM5 --sesi 2026-12-02_alat1
+   ```
 
-### Spesifikasi Sistem Default
-
-- **Mikrokontroler:** ESP32 (resolusi PWM 8-bit: $0\text{--}255$, frekuensi loop kendali $100\text{ Hz}$ / $T_s = 0.01\text{ s}$).
-- **Massa Cart + Timing Belt ($M$):** $0.32\text{ kg}$
-- **Massa Batang Pendulum ($m$):** $0.175\text{ kg}$
-- **Panjang Batang Pendulum ($L$):** $0.32\text{ m}$ (jarak poros ke pusat massa $l = 0.16\text{ m}$)
-- **Lintasan Rel Aman:** $0.4\text{ cm}$ s.d. $12.0\text{ cm}$ (titik tengah $x_{\text{ref}} = 6.2\text{ cm}$, margin gerak $\pm 5.8\text{ cm}$)
-
-### Konfigurasi Pin ESP32
-
-| Komponen                         |      Pin ESP32       | Keterangan                                                                                                           |
-| :------------------------------- | :------------------: | :------------------------------------------------------------------------------------------------------------------- |
-| **Motor Driver `ENA`**           |      `GPIO 25`       | Sinyal PWM kecepatan motor ($0\text{--}255$)                                                                         |
-| **Motor Driver `IN1`**           |      `GPIO 26`       | Kontrol arah putaran motor 1 (`+PWM` menggerakkan _cart_ ke kanan / $+x$)                                            |
-| **Motor Driver `IN2`**           |      `GPIO 27`       | Kontrol arah putaran motor 2                                                                                         |
-| **Encoder A (`ENCA1`, `ENCA2`)** | `GPIO 33`, `GPIO 32` | Sudut pendulum ($1000\text{ PPR}$ mode 1x $\rightarrow$ $4000\text{ counts/rev}$ mode 4x, $0.09^\circ\text{/count}$) |
-| **Encoder B (`ENCB1`, `ENCB2`)** | `GPIO 39`, `GPIO 36` | Posisi _cart_ ($600\text{ PPR}$ mode 1x $\rightarrow$ $2400\text{ counts/rev}$ mode 4x, pin _input-only_)            |
-
----
-
-## 3. Panduan Kalibrasi & Penyesuaian Parameter
-
-Jika Anda menjalankan repositori ini pada perangkat keras baru atau setelah melakukan modifikasi mekanik (mengganti batang pendulum, mengubah tegangan _timing belt_, atau mengganti motor/catu daya), ikuti **4 langkah berurutan** di bawah ini.
-
-### Langkah 1: Kalibrasi Parameter Aktual via ESP32
-
-Unggah file `kalibrasi_pendulum.ino` ke ESP32 dan buka **Serial Monitor** pada _baud rate_ `115200`:
-
-1. **Mode `[1]` — Verifikasi Sensor & Polaritas:**
-   - Pastikan saat _cart_ digeser ke kanan, posisi $x$ bertambah positif.
-   - Pastikan saat batang pendulum diangkat dari bawah ($0^\circ$) ke posisi tegak atas, sudut terbaca mendekati $180^\circ$.
-   - Verifikasi faktor konversi pulley (`CM_PER_DEG`) dengan menggeser _cart_ sejauh jarak terukur (misal $10\text{ cm}$) dan membandingkannya dengan pembacaan Serial Monitor.
-2. **Mode `[2]` — Ukur Deadzone Sabuk Timing (`PWM_dz`):**
-   - Mencari nilai PWM minimum yang dibutuhkan agar _cart_ mulai bergerak melawan gesekan statis _timing belt_ dan motor. Catat nilai **`PWM_dz`**.
-3. **Mode `[3]` — Ukur Kecepatan Tunak (`v_max`) & Konstanta Waktu Motor (`tau`):**
-   - Menggerakkan _cart_ pada daya penuh ($255\text{ PWM}$) untuk mengukur kecepatan maksimum **`v_max`** ($\text{m/s}$) dan waktu untuk mencapai $63.2\%$ kecepatan tunak **`tau`** ($\text{s}$).
-4. **Mode `[4]` — Ukur Momen Inersia Batang (`I`):**
-   - Lepas sabuk atau tahan _cart_ agar diam, lalu ayunkan batang pendulum bebas di posisi bawah untuk menghitung periode osilasi alami $T_{\text{osc}}$ dan momen inersia **`I`** ($\text{kg}\cdot\text{m}^2$).
-5. **Pengukuran Manual Titik Berat (`l`):**
-   - Jika distribusi massa batang pendulum tidak seragam (misalnya ada baut pemberat di ujung), seimbangkan batang secara horizontal di atas jari/penumpu dan ukur jarak dari poros putar ke titik seimbang tersebut sebagai **`l`** ($\text{m}$).
-
----
-
-### Langkah 2: Perbarui Parameter & Hitung Ulang Gain di MATLAB
-
-Buka MATLAB dan arahkan _Current Folder_ ke direktori utama repositori ini, lalu lakukan perubahan berikut:
-
-1. **Ubah Parameter Fisik di `model_inverted_pendulum.m`:**
-   Buka file `model_inverted_pendulum.m` dan ganti nilai parameter yang masih berstatus asumsi dengan angka aktual hasil Langkah 1:
+2. **Identifikasi, simulasi, dan ekspor:** jalankan dari folder `matlab`. Simulasi membutuhkan Control System Toolbox. Periksa semua grafik dan peringatan sebelum ekspor.
 
    ```matlab
-   L       = 0.32;       % Panjang batang pendulum [m]
-   M       = 0.32;       % Massa cart + sabuk timing [kg]
-   m       = 0.175;      % Massa batang pendulum [kg]
-   l       = 0.16;       % Jarak poros ke pusat massa batang [m]
-   I       = 0.001493;   % Momen inersia pusat massa batang [kg.m^2]
-   PWM_dz  = 35;         % Hasil kalibrasi Mode [2] [-]
-   v_max   = 0.48;       % Hasil kalibrasi Mode [3] [m/s]
-   tau     = 0.07;       % Hasil kalibrasi Mode [3] [s]
-   Ts      = 0.01;       % Periode sampling ESP32 (10 ms = 100 Hz) [s]
+   identifikasi('../data/2026-12-02_alat1');
+   simulasi_swingup('../data/2026-12-02_alat1/hasil/parameter.json');
+   ekspor_parameter('../data/2026-12-02_alat1');
    ```
 
-   *(Pastikan variabel turunan `I_pivot = I + m*l^2;`tetap terdefinisi di dalam`model_inverted_pendulum.m` karena digunakan oleh simulator nonlinear).\*
+3. **Kendali:** upload `firmware/kendali`, cocokkan ID parameter, lalu ikuti [docs/panduan_kendali.md](docs/panduan_kendali.md).
 
-2. **(Opsional) Tuning Agresivitas Kontroler di `perancangan_lqr.m`:**
-   Jika respon dirasa terlalu lambat atau terlalu agresif, sesuaikan batas desain _Bryson's Rule_ pada `perancangan_lqr.m`:
-
-   ```matlab
-   x_lim      = 0.018;          % [m]   Perkecil jika cart sering mendekati ujung rel
-   xdot_lim   = 0.35;           % [m/s] Batas desain kecepatan cart
-   phi_lim    = deg2rad(7.0);   % [rad] Perkecil jika ingin sudut lebih kaku
-   phidot_lim = 1.2;            % [rad/s] Batas desain kecepatan sudut
-   u_lim      = 210;            % [-]   Sisakan margin (255 - PWM_dz) agar tidak cepat jenuh
+   ```powershell
+   python tools/kendali.py COM5 --sesi 2026-12-05_alat1
    ```
 
-3. **Jalankan Simulasi Verifikasi (`simulasi_closed_loop.m`):**
-   Cukup jalankan `simulasi_closed_loop.m` di MATLAB (skrip ini otomatis memanggil `model_inverted_pendulum.m` dan `perancangan_lqr.m`).
-   - Pastikan pada _Command Window_ seluruh skenario menunjukkan **`Status Pengaman : AMAN (Tidak ada cutoff)`** dan posisi _cart_ tetap berada di dalam rentang $0.4\text{--}12.0\text{ cm}$.
-   - Salin **4 angka terbaru** yang tercetak pada baris:
-     ```text
-     Gain DLQR Diskrit K_d = [k1, k2, k3, k4]
-     ```
+Untuk mencoba simulasi sebelum ada data, jalankan `simulasi_swingup('contoh')`. Semua angkanya **karangan**, jadi jangan dipakai untuk alat atau laporan.
 
----
+## Aturan data
 
-### Langkah 3: Salin Gain & Parameter ke Firmware ESP32
+- Gunakan **nama sesi berbeda untuk setiap alat**, atau setelah mekanik atau kabel diubah.
+- `parameter.h` hanya berlaku untuk alat yang diukur. **Ekspor ulang** sebelum memakainya di alat lain atau setelah alat diubah. Setiap ekspor disimpan di `data/<sesi>/hasil/ekspor/<ID>/` agar log kendali bisa ditelusuri ke rancangannya.
+- Simpan semua hasil uji, termasuk yang gagal. Folder `data/` ikut di-commit karena menjadi data historis untuk laporan.
+- Nilai yang belum diukur tidak diisi dengan tebakan. MATLAB menampilkannya sebagai `BELUM DIUKUR`.
 
-Skrip MATLAB dan firmware Arduino/ESP32 berjalan terpisah, sehingga hasil perhitungan MATLAB wajib disalin ke file **`ESP32_Pendulum_LQR/pendulum_lqr_realtime/pendulum_lqr_realtime.ino`**:
+## Arsip versi lama
 
-1. **Salin 4 Nilai Gain DLQR (`K_d`) dan `pwm_deadzone`:**
-   Ubah bagian konfigurasi kontroler di `pendulum_lqr_realtime.ino`:
+Folder `arsip/` berisi skrip analisis open-loop dan modelnya, model Simulink tim (`modelling.slx`, `modelling1.slx`, `params_pendulum.m`), serta grafik lama. **Angka di dalamnya belum diperbarui dengan hasil ukur dan bukan acuan desain.** Skrip lama memakai input PWM −255 sampai 255, bukan duty. Di `modelling.slx` juga ada rumus yang salah tulis: `u(1)-u(2)=b*u(3)`.
 
-   ```cpp
-   // Salin dari output Command Window MATLAB: Gain DLQR Diskrit K_d
-   constexpr float K1_X           = -9689.75f;  // K_d(1)
-   constexpr float K2_XDOT        = -4643.61f;  // K_d(2)
-   constexpr float K3_PHI         =  8925.37f;  // K_d(3)
-   constexpr float K4_PHIDOT      =  1285.71f;  // K_d(4)
+Program yang sudah digantikan telah dihapus, tetapi masih tersedia di commit `38236bc`:
 
-   // Salin dari hasil Mode [2] kalibrasi_pendulum.ino
-   int pwm_deadzone               = 35;
-   ```
+| Program lama | Pengganti |
+|---|---|
+| `kalibrasi_pendulum.ino` | `firmware/kalibrasi`, `tools/lab.py`, `matlab/identifikasi.m` |
+| `pendulum_lqr_realtime.ino`, `PendulumLQR/` | `firmware/kendali` |
+| `monitor.py` | `tools/lab.py`, `tools/kendali.py` |
+| `design_and_test.py`, `verify_in_matlab.m`, `perancangan_lqr.m`, `simulasi_closed_loop.m` | `matlab/simulasi_swingup.m`, `matlab/ekspor_parameter.m` |
 
-2. **Periksa Konfigurasi Sensor & Batas Rel (Jika Perlu):**
-   Jika Anda mengganti spesifikasi encoder, pulley, atau panjang rel, sesuaikan konstanta berikut di bagian atas `pendulum_lqr_realtime.ino`:
+`simulasi_closed_loop.m` memakai model nonlinear **dua arah**, sedangkan simulasi baru memakai model satu arah. Jika data menunjukkan batang cukup memengaruhi gerak cart, rumus lama itu bisa dilihat lagi dengan:
 
-   ```cpp
-   constexpr float PPR_A_4X       = 4000.0f;          // 4 x PPR asli Encoder A
-   constexpr float PPR_B_4X       = 2400.0f;          // 4 x PPR asli Encoder B
-   constexpr float CM_PER_DEG     = 27.5f / 981.84f;  // Rasio perpindahan belt [cm/deg]
-
-   constexpr float X_SAFE_MIN     = 0.004f;           // Batas aman kiri [m]
-   constexpr float X_SAFE_MAX     = 0.120f;           // Batas aman kanan [m]
-   constexpr float X_REF          = 0.062f;           // Titik tengah target [m]
-   ```
-
-3. **Unggah ke ESP32:**
-   _Compile_ dan _upload_ `pendulum_lqr_realtime.ino` ke board ESP32.
-
----
-
-## 4. Prosedur Pengoperasian & Troubleshooting
-
-### Perintah Serial Monitor (`115200 baud`)
-
-- **`z`**: Kalibrasi titik nol sensor dengan posisi _cart_ berada di batas aman **kiri ($0.4\text{ cm}$)** dan pendulum diam menggantung di bawah ($0^\circ$).
-- **`c`**: Kalibrasi titik nol sensor dengan posisi _cart_ berada langsung di **tengah rel ($6.2\text{ cm}$)** dan pendulum diam menggantung di bawah ($0^\circ$).
-- **`a`**: Masuk ke mode **`ARMED`**. Angkat batang pendulum perlahan menuju posisi tegak atas; begitu sudut masuk ke rentang $180^\circ \pm 5^\circ$, kontroler DLQR otomatis aktif (**`BALANCING`**).
-- **`s`**: **`STOP`** darurat—mematikan motor seketika dan kembali ke mode `IDLE`.
-- **`dXX`**: Mengubah nilai `pwm_deadzone` secara langsung tanpa perlu _upload_ ulang (contoh: ketik `d30` untuk mengatur `pwm_deadzone = 30`).
-
-### Panduan Troubleshooting Cepat
-
-- **Motor mendorong ke arah yang salah (pendulum langsung terlempar):** Polaritas motor terbalik. Tukar kabel `IN1` dan `IN2` atau balik logika `HIGH`/`LOW` di dalam fungsi `setMotorPWM()`.
-- **Cart berosilasi bolak-balik lambat (_hunting_) di sekitar titik tengah:** Nilai `pwm_deadzone` terlalu besar. Kurangi lewat Serial Monitor (misal ketik `d20`).
-- **Motor terdengar berdengung/bergetar kasar saat diam tegak:** Turunkan nilai `ALPHA_LPF` (misal dari `0.20f` ke `0.15f`) atau naikkan sedikit `DB_PHI_RAD` pada `pendulum_lqr_realtime.ino`.
-- **Cart berhenti agak meleset dari $6.2\text{ cm}$:** Pastikan meja tempat rel diletakkan rata (_waterpass_) dan kalibrasi titik nol dilakukan saat batang pendulum benar-benar diam vertikal di bawah.
+```powershell
+git show 38236bc:simulasi_closed_loop.m
+```
