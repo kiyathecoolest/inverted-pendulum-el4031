@@ -1,0 +1,9 @@
+{
+  "g": 9.81,
+  "duty_level": 256,
+  "pwm_hz": 1000,
+  "belum_diukur": [
+    "m_per_count",
+    "rad_per_count"
+  ]
+}
