@@ -4,7 +4,7 @@
 > **Cara mencari semua nilai:** `docs/panduan_kalibrasi.md`. **Akses alat:** Rabu, Kamis, dan akhir pekan.
 > Log lama `kalibrasi.txt` (disimpan di luar repo) hanya referensi, bukan nilai desain.
 
-## Phase 1: Audit Hardware & Kalibrasi dari Nol (25 Nov – 1 Des; uji alat 2–3 Des)
+## Phase 1: Audit Hardware & Kalibrasi dari Nol (s.d. 6 Des; sesi alat 2–3 & 5–6 Des)
 
 ### Task 1: Pengukuran ulang dimensi fisik, massa, rel aktual, dan spesifikasi encoder
 **Description:** Mengukur seluruh besaran mekanik dasar secara langsung tanpa mengandalkan angka lama yang saling bertentangan di repositori sebelumnya.
@@ -69,7 +69,7 @@
 
 ---
 
-## Phase 2: Pemodelan Matematis & Perancangan 2 Controller (2 – 8 Des)
+## Phase 2: Pemodelan Matematis & Perancangan 2 Controller (6 – 8 Des; swing-up s.d. 11 Des)
 
 ### Task 4: Skrip pemodelan matematis (Nonlinear, Linearized, Discrete ZOH) & analisis Open-Loop
 **Description:** Membangun skrip MATLAB baru yang mendefinisikan model nonlinear, linearisasi di $\theta = \pi$, representasi state-space & transfer function, serta diskretisasi ZOH pada $T_s$ (5 ms atau 10 ms sesuai dinamika $\tau_{\text{fall}}$), lalu menguji sifat open-loop sesuai W2–W5a & W9–W10.
@@ -155,7 +155,7 @@
 
 ---
 
-## Phase 3: Simulasi & Perbandingan Performa (9 – 15 Des)
+## Phase 3: Simulasi & Perbandingan Performa (8 – 12 Des)
 
 ### Task 8: Simulator nonlinear RK4 + emulasi perangkat keras ESP32
 **Description:** Membangun simulator plant nonlinear penuh (tanpa aproksimasi sudut kecil) diintegrasikan dengan RK4 dan emulasi perilaku mikrokontroler ($T_s$, kuantisasi encoder, deadzone motor L298N, saturasi duty, delay komputasi 1 sampel).
@@ -192,7 +192,7 @@
 
 ---
 
-## Phase 4: Implementasi Firmware ESP32, Pengujian Hardware & Video (15 – 20 Des)
+## Phase 4: Implementasi Firmware ESP32, Pengujian Hardware & Video (9 – 20 Des)
 
 ### Task 10: Firmware ESP32 real-time (Open-Loop, Controller 1, Controller 2, Failsafe, CSV Logger)
 **Description:** Menulis ulang firmware ESP32 dengan eksekusi loop deterministik (frekuensi $1/T_s$), mendukung pemilihan mode via Serial (open-loop, balancing dengan angkat manual, dan swing-up + balancing; dua mode terakhir tersedia untuk Controller 1 dan Controller 2 + Observer), kompensasi deadzone, *anti-jitter*, dan pengaman batas rel/sudut.
@@ -283,7 +283,8 @@
 
 ---
 
-### Task 14: Penulisan laporan IEEE Conference Bahasa Inggris di Overleaf (Bab I–VI)
+### Task 14: Penggabungan & finalisasi laporan IEEE Conference Bahasa Inggris di Overleaf (Bab I–VI)
+**Pembagian penulisan (lihat `plan.md`, Team Division):** A menulis I, II.A, IV.A, dan bagian V tentang identifikasi & open-loop. B menulis abstrak, II.B, III.A bagian C1 & swing-up, III.B bagian simulasi, bagian V tentang simulasi, dan VI. C menulis III.A bagian C2 (observer), III.B bagian bukti analitik, IV.B, dan bagian V tentang eksperimen closed-loop & swing-up. Bab I–IV ditulis mulai Fase 4 dan Bab V–VI di Fase 5, dari catatan desain masing-masing, dan dibaca silang (A→C, B→A, C→B). A menjadi editor akhir.
 **Description:** Menyusun laporan lengkap berbahasa Inggris sesuai template IEEE Conference (maksimal 12 halaman) dengan struktur wajib (`I. Introduction` s.d. `VI. Conclusion`), justifikasi berbasis pengujian empiris (bukan asumsi), serta analisis multi-kondisi dan rekomendasi perbaikan (syarat rubrik Penulisan & Analisis poin 20).
 **Acceptance criteria:**
 - [ ] Seluruh persamaan (nonlinear, linearisasi, diskrit ZOH, DLQR, Observer), pembuktian analitik + komputasi, nilai parameter empiris dari `.csv`, dan grafik perbandingan simulasi vs eksperimen tercantum konsisten.
@@ -316,7 +317,7 @@
 **Description:** Membuat slide presentasi (untuk memenuhi rubrik Presentasi poin 10) yang ringkas, runtut, memuat video pengujian, hasil analisis simulasi vs eksperimen `.csv`, dan melakukan pengecekan akhir seluruh berkas sebelum 24 Desember 2026.
 **Acceptance criteria:**
 - [ ] Slide mencakup latar belakang, pemodelan (nonlinear/linear/diskrit), desain 2 controller + bukti analitik, implementasi hardware, perbandingan hasil simulasi vs eksperimen, video uji, kesimpulan, dan saran.
-- [ ] Pembagian peran bicara 3 anggota jelas dan sudah di-gladi bersih.
+- [ ] Setiap anggota membuat dan membawakan slide untuk bagiannya sendiri (A: modelling & hardware, B: C1 & swing-up, C: C2, bukti kestabilan & eksperimen); sudah di-gladi bersih.
 **Verification:**
 - [ ] Seluruh link video, PDF laporan Overleaf, archive kode `.ino`/`.py`/`.m`, data `.csv`, dan slide presentasi terverifikasi lengkap.
 **Dependencies:** Task 14, Task 15

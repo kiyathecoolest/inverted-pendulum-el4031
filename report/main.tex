@@ -111,7 +111,7 @@ The work covers nonlinear, linearized, and discrete-time models, parameter ident
 
 \subsection{Modelling}
 
-\subsubsection{Coordinates and Nonlinear Pendulum Model}
+\subsubsection{Coordinates}
 The cart position $x$ is measured from the center of the safe travel range and is positive toward track end B. The angle $\theta$ is zero when the pendulum hangs down and $\pm\pi$ when it is upright. It is positive when the lower end of the hanging pendulum moves toward $+x$. The balancing angle is $\phi=\wrap(\theta-\pi)$, where $\wrap(\cdot)$ maps an angle to $[-\pi,\pi)$. The input $u\in[-1,1]$ is the signed duty cycle, and a positive input drives the cart toward $+x$. The encoder signs and motor direction are verified experimentally.
 
 \begin{figure}[htbp]
@@ -120,12 +120,24 @@ The cart position $x$ is measured from the center of the safe travel range and i
 \label{fig:coordinates}
 \end{figure}
 
-Let $m$ be the pendulum mass, $\ell$ the distance from the pivot to its center of mass, $J$ its moment of inertia about the pivot, and $g$ the gravitational acceleration. With the coordinates in Fig.~\ref{fig:coordinates}, the center of mass is at $(x+\ell\sin\theta,-\ell\cos\theta)$. The Euler--Lagrange equation for $\theta$, including viscous and Coulomb friction at the pivot, is
+\subsubsection{Nonlinear Model}
+With state $\vect{z}=[x\;v\;\theta\;\dot\theta]\T$, where $v=\dot x$, the plant is written as
 \begin{equation}
-J\ddot\theta+m\ell\cos\theta\,\ddot x+mg\ell\sin\theta+d_p\dot\theta+\tau_c\sgn(\dot\theta)=0,
-\label{eq:pendulum_physical}
+\dot{\vect{z}}=f(\vect{z},u),\qquad \vect{y}=h(\vect{z})=\begin{bmatrix}Q_x(x)\\Q_\theta(\theta)\end{bmatrix},
+\label{eq:nonlinear_general}
 \end{equation}
-where $d_p$ and $\tau_c$ are the viscous coefficient and Coulomb friction torque. Dividing by $J$ gives
+where $Q_x$ and $Q_\theta$ round the positions to whole encoder counts.
+
+Let $M$ be the cart mass, $m$ the pendulum mass, $\ell$ the distance from the pivot to its center of mass, $J$ the pendulum moment of inertia about the pivot, and $g$ the gravitational acceleration. With the coordinates in Fig.~\ref{fig:coordinates}, the center of mass is at $(x+\ell\sin\theta,-\ell\cos\theta)$. For a horizontal drive force $F$ and cart friction force $F_f$, the Euler--Lagrange equations are
+\begin{equation}
+\begin{aligned}
+&\begin{bmatrix}M+m&m\ell\cos\theta\\m\ell\cos\theta&J\end{bmatrix}
+\begin{bmatrix}\ddot x\\\ddot\theta\end{bmatrix}\\
+&\quad=\begin{bmatrix}F-F_f+m\ell\dot\theta^2\sin\theta\\-mg\ell\sin\theta-d_p\dot\theta-\tau_c\sgn(\dot\theta)\end{bmatrix},
+\end{aligned}
+\label{eq:coupled}
+\end{equation}
+where $d_p$ and $\tau_c$ are the viscous coefficient and Coulomb friction torque at the pivot. The mass matrix has determinant $(M+m)J-m^2\ell^2\cos^2\theta>0$, so \eqref{eq:coupled} can be solved for both accelerations at every angle. The second row of \eqref{eq:coupled}, divided by $J$, gives
 \begin{equation}
 \ddot\theta=-\omega^2\sin\theta-b\dot\theta-f_p\sgn(\dot\theta)-c\cos\theta\,\ddot x,
 \label{eq:pendulum}
@@ -137,38 +149,112 @@ where
 \end{equation}
 The parameters in \eqref{eq:pendulum} can be identified without measuring $J$ separately. Free-swing tests give $\omega$, $b$, and $f_p$. Motor step tests give a separate estimate of $c$, which is compared with $\omega^2/g$. This comparison checks the model, signs, and sensor scales together only if both scales are measured independently.
 
-\subsubsection{Nonlinear Cart and Actuator Model}
-For a horizontal drive force $F$ and cart friction force $F_f$, the coupled cart equation is
+The drive force $F$ is not measured. The candidate model therefore describes the cart acceleration $a_c=\ddot x$ directly as a function of the duty cycle and neglects the pendulum reaction force in the first row of \eqref{eq:coupled}:
 \begin{equation}
-(M+m)\ddot x+m\ell\cos\theta\,\ddot\theta-m\ell\sin\theta\,\dot\theta^2=F-F_f,
-\label{eq:coupled_cart}
+\begin{aligned}
+\dot x&=v,\\
+\dot v&=a_c(x,v,u)=\frac{K\,g(u,v)-v}{\tau}-f_x(x,v),\\
+\dot\theta&=\dot\theta,\\
+\ddot\theta&=-\omega^2\sin\theta-b\dot\theta-f_p\sgn(\dot\theta)\\
+&\quad-c\cos\theta\;a_c(x,v,u),
+\end{aligned}
+\label{eq:nonlinear}
 \end{equation}
-where $M$ is the cart mass. The relationship between the duty cycle $u$ and the cart motion will be selected after new identification and validation tests.
-
-% PLACEHOLDER: do not fill this part until new data validate a cart model.
-% The current simulator and firmware use a candidate model with one u_c for
-% each direction. The 29 November 2026 data do not support it along the rail.
-% Keep this section, the simulator, and the controller consistent.
-\TODO{Insert the validated nonlinear cart and actuator model, including the deadzone and friction. Include position-dependent friction and the pendulum reaction if the data show that they are needed. Report the validation errors.}
-
-The following symbols are provisional until this model is selected. The speed gain is $K$, the time constant is $\tau$, the running deadzone is $u_c$, and the breakaway duty is $u_b$. The fraction of $u_c$ attributed to mechanical friction is $\rho\in[0,1]$. The constant and speed-proportional deceleration parameters from coast tests are $f_c$ and $f_v$. A subscript $+$ or $-$ denotes the motor input direction.
-
-\subsubsection{Linearized Model}
-Near the upright equilibrium, $\sin\theta\approx-\phi$ and $\cos\theta\approx-1$. Coulomb friction, breakaway, and the deadzone are not differentiable, so they are excluded from the linear model. The implementation compensates for the actuator deadzone separately. Let $u_m$ be the model input after ideal compensation. The provisional cart model is $\tau\dot v+v=Ku_m$. \TODO{Confirm or revise this model and all results that depend on it after selecting the cart model.} With $\vect{x}=[x\;v\;\phi\;\dot\phi]\T$ and $\vect{y}=[x\;\phi]\T$,
+where $K$ is the speed gain and $\tau$ is the time constant. The term $f_x$ represents cart friction that is not included in $g$, such as position-dependent friction. The candidate deadzone function is
 \begin{equation}
-\dot{\vect{x}}=\vect{A}\vect{x}+\vect{B}u_m,\qquad \vect{y}=\vect{C}\vect{x},
+g(u,v)=\sgn(u)\max\!\big(|u|-(1-\rho)u_c,0\big)-\rho u_c\sgn(v).
+\label{eq:deadzone}
+\end{equation}
+Here, $u_c$ is the running deadzone, and $\rho\in[0,1]$ is the fraction of $u_c$ attributed to mechanical friction. When the cart starts from rest, $\sgn(v)$ is replaced by $\sgn(u)$. A stationary cart remains at rest while $|u|<u_b$, where $u_b$ is the breakaway duty. When the motor is released ($u=0$), a moving cart decelerates according to
+\begin{equation}
+\dot v=-f_c\sgn(v)-f_vv
+\label{eq:coast}
+\end{equation}
+until it stops, where $f_c$ and $f_v$ are identified from coast tests. The values of $K$, $\tau$, $u_c$, and $u_b$ depend on the sign of $u$. If the data show a repeatable dependence on cart position, $u_c$ and $u_b$ become functions of $x$.
+
+% The simulator and firmware currently use one u_c and one u_b for each
+% direction and f_x = 0. The 29 November 2026 data do not support one u_c
+% along the rail. Keep this section, the simulator, and the controller
+% consistent.
+\TODO{Report which terms of \eqref{eq:nonlinear}--\eqref{eq:coast} are supported by held-out data, including any position dependence and the pendulum reaction. Give the validation errors. Revise the model if the data do not support it.}
+
+Table~\ref{tab:nonlinear} lists the nonlinear terms and how each is treated. The duty limit and the rounding of the encoder counts and duty cycle are also nonlinear.
+
+\begin{table}[htbp]
+\caption{Nonlinear Terms and Their Treatment}
+\begin{center}
+\begin{tabular}{|p{0.27\linewidth}|p{0.15\linewidth}|p{0.42\linewidth}|}
+\hline
+\textbf{Term} & \textbf{Variable} & \textbf{Treatment} \\
+\hline
+$\sin\theta$, $\cos\theta$, $\cos\theta\,a_c$ & $\theta$, $a_c$ & Jacobian linearization \\
+\hline
+$m\ell\dot\theta^2\sin\theta$ & $\theta$, $\dot\theta$ & Zero at the linearization point; neglected in the candidate model \\
+\hline
+$\sgn(\dot\theta)$ & $\dot\theta$ & Not differentiable at zero speed; included in simulation \\
+\hline
+Deadzone and breakaway, $\sgn(v)$ & $u$, $v$ & Deadzone compensation; the remaining error is treated as a disturbance \\
+\hline
+$u_c(x)$, $f_x(x,v)$ & $x$, $v$ & Disturbance, or a model for each operating position if repeatable \\
+\hline
+Duty limit and rounding & $u$, $x$, $\theta$ & Included in simulation \\
+\hline
+\end{tabular}
+\label{tab:nonlinear}
+\end{center}
+\end{table}
+
+\subsubsection{Linearization}
+The ideal linear model assumes that the pendulum remains near the upright position, that compensation removes the deadzone and Coulomb friction, that remaining cart friction is viscous and independent of position, and that the duty cycle stays within its limits. Delay is also neglected.
+
+The compensation applies $u=u_m+\Delta u$, where $\Delta u$ is the estimated deadzone. This approximately cancels the deadzone in \eqref{eq:deadzone}, so $\tau\dot v+v=Ku_m$, where $u_m$ is the model input. It is not a Jacobian linearization because $g$ is not differentiable at the deadzone edges or at $v=0$.
+
+The remaining terms are linearized with the Jacobian at the upright equilibrium $\vect{z}^\ast=[x_0\;0\;\pi\;0]\T$ with $u_m^\ast=0$ and $a_c=0$:
+\begin{equation}
+\vect{A}=\left.\frac{\partial f}{\partial\vect{z}}\right|_\ast,\qquad \vect{B}=\left.\frac{\partial f}{\partial u_m}\right|_\ast.
+\label{eq:jacobian}
+\end{equation}
+The pendulum terms give
+\begin{equation}
+\begin{aligned}
+\left.\frac{\partial(-\omega^2\sin\theta)}{\partial\theta}\right|_\ast&=-\omega^2\cos\pi=\omega^2,\\
+\left.\frac{\partial(-c\cos\theta\,a_c)}{\partial\theta}\right|_\ast&=c\sin\pi\,a_c=0,\\
+\left.\frac{\partial(-c\cos\theta\,a_c)}{\partial a_c}\right|_\ast&=-c\cos\pi=c.
+\end{aligned}
+\label{eq:jacobian_terms}
+\end{equation}
+Therefore, $\ddot\phi=\omega^2\phi-b\dot\phi+c\dot v$. At the hanging equilibrium, $\theta^\ast=0$, the signs of the $\omega^2$ and $c$ terms are reversed. The relative error of $\sin\phi\approx\phi$ is below 1\% for $|\phi|<14^\circ$, and that of $\cos\phi\approx1$ is below 1\% for $|\phi|<8^\circ$.
+
+With $\vect{x}=[x\;v\;\phi\;\dot\phi]\T$ and $\vect{y}=[x\;\phi]\T$, the ideal linear model is
+\begin{equation}
+\dot{\vect{x}}=\vect{A}\vect{x}+\vect{B}u_m,\qquad \vect{y}=\vect{C}\vect{x}+\vect{D}u_m,
 \label{eq:linear}
 \end{equation}
 \begin{equation}
 \begin{aligned}
 \vect{A}&=\begin{bmatrix}0&1&0&0\\0&-\frac1\tau&0&0\\0&0&0&1\\0&-\frac c\tau&\omega^2&-b\end{bmatrix},&
 \vect{B}&=\begin{bmatrix}0\\\frac K\tau\\0\\\frac{cK}{\tau}\end{bmatrix},\\
-\vect{C}&=\begin{bmatrix}1&0&0&0\\0&0&1&0\end{bmatrix}.
+\vect{C}&=\begin{bmatrix}1&0&0&0\\0&0&1&0\end{bmatrix},&
+\vect{D}&=\vect{0}.
 \end{aligned}
 \label{eq:matrices}
 \end{equation}
-Here, $K$ and $\tau$ are the averages of the values identified in the two directions. The input changes the cart velocity. The resulting cart acceleration then drives the pendulum through $c$, so one input affects both outputs.
+Here, $K$ and $\tau$ are the averages of the values identified in the two directions. The input changes the cart velocity. The resulting cart acceleration then drives the pendulum through $c$, so one input affects both outputs. \TODO{Confirm this linear model after the cart model is selected.}
 
+\subsubsection{Model Error and Position-Dependent Friction}
+Let $d_u(x,v,u)$ be the actual opposing effect in duty units, so that the compensation error is $\delta=\Delta u-d_u$. For a moving cart, and with correct $K$ and $\tau$,
+\begin{equation}
+\dot{\vect{x}}=\vect{A}\vect{x}+\vect{B}(u_m+\delta).
+\label{eq:matched_disturbance}
+\end{equation}
+The error enters through the same input channel as $u_m$ and accelerates both the cart and the pendulum. Position-dependent friction makes $\delta$ depend on $x$. This form does not describe a cart held by static friction. If the cart friction contains a viscous part $f_v(x)v$, linearization at $v=0$ changes only one entry:
+\begin{equation}
+A_{22}(x_0)=-\frac1\tau-f_v(x_0).
+\label{eq:position_dependent}
+\end{equation}
+If this variation is large and repeatable, one linear model is not enough, and a parameter-varying model or several operating-point models are required. If the variation is not repeatable, it is treated as a disturbance and tested in the nonlinear simulation.
+
+\subsubsection{Controllability and Observability}
 The open-loop poles are $0$, $-1/\tau$, and
 \begin{equation}
 s_{1,2}=\frac{-b\pm\sqrt{b^2+4\omega^2}}{2}.
@@ -179,7 +265,7 @@ One pole in \eqref{eq:openloop_poles} is positive, so the upright equilibrium is
 \det\vect{W}_c=\left(\frac K\tau\right)^4c^2\omega^4.
 \label{eq:controllability}
 \end{equation}
-This determinant is nonzero for nonzero $K$, $c$, and $\omega$ and finite $\tau>0$, so the model is controllable. Let $\vect{W}_o$ be the observability matrix of $(\vect{A},\vect{C})$. Then $\rank\vect{W}_o=4$ when $c\neq0$. Measuring only $x$ gives rank 2 because the reduced cart model is not affected by the pendulum. Measuring only $\phi$ gives rank 3 for the same nonzero model parameters because absolute cart position does not affect the pendulum. Both encoders are therefore needed to estimate all four states with this model.
+This determinant is nonzero for nonzero $K$, $c$, and $\omega$ and finite $\tau>0$, so the model is controllable. Let $\vect{W}_o$ be the observability matrix of $(\vect{A},\vect{C})$. Then $\rank\vect{W}_o=4$ when $c\neq0$. Measuring only $x$ gives rank 2 because the cart model is not affected by the pendulum. Measuring only $\phi$ gives rank 3 for the same nonzero model parameters because absolute cart position does not affect the pendulum. Both encoders are therefore needed to estimate all four states with this model.
 
 \subsubsection{Discrete-Time LTI Model}
 The control period is $T_s=10$~ms. With a zero-order hold on $u_m$,
