@@ -47,7 +47,7 @@ constexpr uint32_t PWM_HZ = 1000;
 constexpr uint8_t PWM_BITS = 8;
 constexpr int DUTY_LEVEL = 1 << PWM_BITS;    // jumlah tingkat duty
 
-constexpr uint32_t HEARTBEAT_MS = 300;       // laptop diam selama ini -> motor berhenti
+constexpr uint32_t HEARTBEAT_MS = 500;       // laptop diam selama ini -> motor berhenti (MATLAB bisa tertahan ~200 ms)
 constexpr uint32_t TELAT_US = 20000;         // loop terlambat selama ini -> motor berhenti
 constexpr int DIR_COUNT = 40;                // gerak minimum untuk memastikan arah
 constexpr int DZ_COUNT = 60;                 // gerak saat uji deadzone selesai

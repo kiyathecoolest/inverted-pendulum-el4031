@@ -7,7 +7,7 @@ classdef Alat < handle
 %
 % Protokol sama dengan firmware: baris teks "isi*CC\n", CC = XOR semua byte isi (hex).
 % Selama uji motor, MATLAB mengirim heartbeat "H" tiap 80 ms. Jika MATLAB macet
-% lebih dari 300 ms, firmware menghentikan motor sendiri.
+% lebih dari 500 ms (kalibrasi) atau 300 ms (kendali), firmware menghentikan motor sendiri.
 %
 % Saat uji: tombol STOP / SPASI = berhenti, G = tandai gangguan (firmware kendali),
 % menutup jendela grafik = berhenti, Ctrl+C di Command Window = berhenti.
@@ -16,7 +16,7 @@ classdef Alat < handle
     properties (Constant)
         BAUD = 921600
         JENDELA_S = 10        % lebar jendela grafik (detik)
-        GAMBAR_S = 0.05       % grafik digambar ulang paling cepat tiap 50 ms
+        GAMBAR_S = 0.10       % grafik digambar ulang paling cepat tiap 100 ms (lebih jarang jika laptop lambat)
         HEARTBEAT_S = 0.08
     end
 
@@ -34,6 +34,9 @@ classdef Alat < handle
         mintaTanda = 0
         ujiAktif = false
         bolehTanda = false
+        detakAktif = false    % uji motor: heartbeat wajib dikirim
+        tHb = []              % waktu heartbeat terakhir (tic)
+        jedaHbMaks = 0        % jeda heartbeat terpanjang di uji terakhir (s), untuk diagnosis
     end
 
     methods
@@ -176,6 +179,10 @@ classdef Alat < handle
             %     saatData (fungsi untuk blok baris baru, opsional), teks (fungsi status)
             if ~isfield(o, 'saatData'), o.saatData = []; end
             if ~isfield(o, 'teks'), o.teks = []; end
+            % langsung = false: garis grafik tidak digambar selama uji (hanya teks status dan
+            % tombol STOP), lalu digambar sekali di akhir. Menggambar bisa menahan MATLAB
+            % ratusan ms dan membuat heartbeat telat; mode ini dipakai auto_kalibrasi.
+            if ~isfield(o, 'langsung'), o.langsung = true; end
             rusak0 = obj.rusak;
             obj.mintaStop = false;
             obj.mintaTanda = 0;
@@ -188,6 +195,9 @@ classdef Alat < handle
             if motor, obj.kirim('H'); end
             obj.tanya(perintah);
             obj.ujiAktif = true;
+            obj.detakAktif = motor;
+            obj.tHb = tic;
+            obj.jedaHbMaks = 0;
             bersih = onCleanup(@() obj.akhiriPaksa(G));  % Ctrl+C / error -> STOP
 
             nMaks = ceil(batasS*o.laju*1.2) + 1000;
@@ -196,12 +206,12 @@ classdef Alat < handle
             nGambar = 0;
             akhir = {};
             stopDikirim = false;
-            tHb = tic; tGambar = tic; t0 = tic;
+            jedaGambar = alat.Alat.GAMBAR_S;
+            tGambar = tic; t0 = tic;
             while isempty(akhir) && toc(t0) < batasS
-                if motor && toc(tHb) > alat.Alat.HEARTBEAT_S
-                    obj.kirim('H');
-                    tHb = tic;
-                end
+                % Heartbeat dicek di beberapa titik dalam satu putaran: menggambar dan
+                % membaca serial bisa lambat, dan firmware berhenti jika H telat > 300 ms.
+                obj.detak();
                 if obj.mintaStop && ~stopDikirim
                     obj.kirim('STOP');
                     stopDikirim = true;
@@ -212,6 +222,7 @@ classdef Alat < handle
                 end
 
                 L = obj.bacaBaris();
+                obj.detak();
                 if ~isempty(L)
                     adaE = find(startsWith(L, 'E,'), 1);
                     if ~isempty(adaE)
@@ -229,12 +240,26 @@ classdef Alat < handle
                     end
                 end
 
-                if toc(tGambar) > alat.Alat.GAMBAR_S
-                    nGambar = obj.gambar(G, o, data, nGambar, nData);
+                if toc(tGambar) > jedaGambar
+                    obj.detak();
+                    tg = tic;
+                    if o.langsung
+                        nGambar = obj.gambar(G, o, data, nGambar, nData);
+                    else
+                        obj.teksSaja(G, o, data, nData);   % grafik digambar sesudah uji
+                    end
+                    % Laptop lambat: gambar lebih jarang supaya heartbeat tetap lancar.
+                    jedaGambar = max(alat.Alat.GAMBAR_S, 4*toc(tg));
+                    obj.detak();
                     tGambar = tic;
                 else
-                    pause(0.001);
+                    alat.Alat.tidur();
                 end
+            end
+            obj.detakAktif = false;
+            if motor && obj.jedaHbMaks > 0.2
+                fprintf(2, '  ! Jeda heartbeat terpanjang %.0f ms (firmware berhenti di 500 ms kalibrasi / 300 ms kendali). Tutup program lain.\n', ...
+                    1e3*obj.jedaHbMaks);
             end
             data = data(1:nData, :);
             obj.gambar(G, o, data, nGambar, nData);
@@ -260,6 +285,17 @@ classdef Alat < handle
 
         function tandai(obj)
             if obj.bolehTanda, obj.mintaTanda = obj.mintaTanda + 1; end
+        end
+
+        function detak(obj)
+            % Kirim heartbeat jika sudah waktunya (hanya saat uji motor berjalan).
+            if ~obj.detakAktif, return; end
+            j = toc(obj.tHb);
+            if j > alat.Alat.HEARTBEAT_S
+                obj.kirim('H');
+                obj.tHb = tic;
+                obj.jedaHbMaks = max(obj.jedaHbMaks, j);
+            end
         end
     end
 
@@ -324,6 +360,13 @@ classdef Alat < handle
             for i = 1:np
                 P = o.panel(i);
                 ax = nexttile(tl);
+                % Interaksi bawaan (zoom/pan/toolbar) dihitung ulang setiap XLim berubah dan
+                % membuat tiap gambar ulang lambat, sehingga heartbeat bisa telat.
+                try
+                    disableDefaultInteractivity(ax);
+                    ax.Toolbar.Visible = 'off';
+                catch
+                end
                 hold(ax, 'on'); grid(ax, 'on'); box(ax, 'on');
                 title(ax, P.judul);
                 ylabel(ax, P.satuan);
@@ -369,6 +412,15 @@ classdef Alat < handle
             n = nData;
         end
 
+        function teksSaja(~, G, o, data, nData)
+            if ~isvalid(G.fig) || nData == 0, drawnow limitrate; return; end
+            teks = sprintf('%s  |  t = %.1f s  |  %d sampel (grafik digambar sesudah uji)', G.perintah, ...
+                data(nData, 2)/1e6, nData);
+            if ~isempty(o.teks), teks = [teks '  |  ' o.teks(data(nData, :))]; end
+            G.info.String = teks;
+            drawnow limitrate;
+        end
+
         function tombol(obj, kunci)
             switch lower(kunci)
                 case 'space', obj.stop();
@@ -394,6 +446,17 @@ classdef Alat < handle
     end
 
     methods (Static)
+        function tidur()
+            % Jeda 1 ms TANPA memproses antrean grafik. pause() ikut menunggu gambar ulang
+            % yang tertunda, sehingga satu putaran bisa > 300 ms dan heartbeat telat.
+            % Tombol STOP tetap diproses saat drawnow di gambar().
+            try
+                java.lang.Thread.sleep(1);
+            catch
+                pause(0.001);
+            end
+        end
+
         function isi = periksa(t)
             % Kembalikan isi baris jika checksum cocok, selain itu ''.
             isi = '';

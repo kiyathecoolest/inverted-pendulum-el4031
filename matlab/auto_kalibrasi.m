@@ -44,7 +44,16 @@ a = alat.Alat(alat.pilih_port(port), 'kalibrasi');
 tutup = onCleanup(@() a.tutup());
 fprintf('Data disimpan di: %s\n', S.dir);
 
-info = a.tanya('INFO', 'I');
+% Membuka port me-reset ESP32; jawaban pertama bisa belum ada.
+for coba = 1:4
+    try
+        info = a.tanya('INFO', 'I');
+        break
+    catch e
+        if coba == 4 || ~strcmp(e.identifier, 'alat:TanpaJawaban'), rethrow(e); end
+        pause(1);
+    end
+end
 S.simpanKonfig('duty_level', str2double(info{2}), 'pwm_hz', str2double(info{3}), 'sx', 1, ...
     'kalibrasi', 'otomatis');
 a.tanya('SIGN X 1');      % +x didefinisikan sebagai arah count cart bertambah
@@ -359,7 +368,9 @@ end
 
 %% ======================= ALAT BANTU =======================
 function h = uji(a, perintah, batasS)
-h = a.uji(perintah, batasS, true, alat.panel_kalibrasi());
+o = alat.panel_kalibrasi();
+o.langsung = false;    % grafik digambar sesudah tiap uji agar heartbeat tidak telat
+h = a.uji(perintah, batasS, true, o);
 end
 
 function ke(a, tujuan, d)

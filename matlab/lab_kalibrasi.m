@@ -55,7 +55,9 @@ if b, t = 'OK'; else, t = 'BELUM'; end
 end
 
 function h = uji(a, perintah, batas, motor)
-h = a.uji(perintah, batas, motor, alat.panel_kalibrasi());
+o = alat.panel_kalibrasi();
+o.langsung = ~motor;   % uji motor: grafik digambar sesudah uji agar heartbeat tidak telat
+h = a.uji(perintah, batas, motor, o);
 end
 
 function [k, sisa, masalah] = cek_skala_x(titik)

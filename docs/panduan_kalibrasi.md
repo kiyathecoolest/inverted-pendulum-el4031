@@ -106,7 +106,7 @@ Pengaman di firmware:
 | Cart akan melewati batas A **atau** B menurut posisi, kecepatan, dan TSTOP | Motor direm (`BATAS_PREDIKSI`) |
 | Cart bergerak ke arah yang salah | Direm; uji motor terkunci sampai menu 6 diulang |
 | Uji step: count tidak berubah cukup selama 150 ms | Direm (`MACET`) |
-| Laptop tidak mengirim heartbeat selama 300 ms | Direm (`HEARTBEAT_PUTUS`) |
+| Laptop tidak mengirim heartbeat selama 500 ms | Direm (`HEARTBEAT_PUTUS`). Selama uji motor, grafik baru digambar sesudah uji supaya heartbeat tidak telat |
 | Duty melebihi CAP (awal 0,47) | Uji step ditolak; uji lain berhenti menaikkan duty di CAP |
 
 ### 3.2 Kelistrikan (motor mati, ukur dengan multimeter)
