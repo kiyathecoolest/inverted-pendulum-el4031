@@ -9,8 +9,8 @@ function auto_kalibrasi(port, sesi)
 %   b. skala sudut  : putar batang SATU putaran penuh, biarkan diam sendiri, lalu putar balik.
 %                     Posisi menggantung diam menjadi acuan, jadi tidak perlu tanda.
 %   c. titik nol x  : dorong cart ke ujung A (sama seperti di lab_kendali), lalu ke tengah.
-% BAGIAN 2 - DAYA MOTOR MENYALA (otomatis, sekitar 10-15 menit)
-%   arah motor -> deadzone -> cari batas rel aman -> tanda theta -> uji step -> ayunan
+% BAGIAN 2 - DAYA MOTOR MENYALA (otomatis, sekitar 13-18 menit)
+%   arah motor -> deadzone -> cari batas rel aman -> deadzone sepanjang daerah aman -> tanda theta -> uji step -> ayunan
 %   lalu identifikasi() dijalankan. Skala cart (m/count) dihitung dari kopling cart-batang:
 %   c = omega^2/g, sehingga tidak perlu data pulley atau penggaris.
 %
@@ -28,6 +28,9 @@ C.TAMBAH_DUTY = 0.10;    % duty CARI/KE per arah = u_b arah itu + nilai ini (dek
 C.UB_NAIK_REL = 0.10;    % ujung daerah aman: u_b lokal > u_b tengah + nilai ini, atau tidak bergerak sampai CAP
 C.MAKS_LANGKAH_REL = 25; % batas jumlah berhenti+uji gesekan per arah
 C.N_DZ = 3;              % ulangan deadzone per arah
+C.DZ_POSISI = 5;         % jumlah posisi uji deadzone di dalam daerah aman (gesekan berubah sepanjang rel)
+C.DZ_ULANG_POSISI = 2;   % ulangan per posisi per arah
+C.DZ_JARAK_BATAS = 120;  % count: posisi uji terluar sejauh ini (minimal) ke dalam dari batas aman
 C.LEVEL_STEP = [0.4 0.8];% duty step = u_b + level*(CAP - u_b)
 C.STEP_MS = 400;         % lama motor menyala saat uji step (dihentikan lebih awal jika dekat batas)
 C.HENTI_STEP = {'R', 'R', 'L'};  % per duty per arah: 2x direm, 1x dilepas (untuk gesekan)
@@ -80,6 +83,7 @@ try
     if isempty(D), return; end
     [lim, D] = rel_otomatis(a, S, C, D, ub);
     if isempty(lim), return; end
+    deadzone_posisi(a, S, C, lim, D, ub);
     st = a.status();
     u = round((max(ub) + C.LEVEL_STEP*(st.cap - max(ub)))*S.konfig.duty_level)/S.konfig.duty_level;
     if u(2) - u(1) < 0.03
@@ -226,7 +230,6 @@ end
 
 function ub = deadzone(a, S, C)
 disp(newline + "[2] DEADZONE u_b (duty saat cart mulai bergerak), di posisi sekarang");
-AMBANG = 12;                       % sama dengan identifikasi.m
 U = {[], []};
 i = 0;
 while i < C.N_DZ
@@ -242,9 +245,7 @@ while i < C.N_DZ
         if h.stop || ~strcmp(h.alasan, 'BERGERAK')
             fprintf(2, '  Dihentikan: %s\n', h.alasan); ub = []; return
         end
-        D = h.data(h.data(:, 3) == 1, :);
-        k = find(arah*(D(:, 4) - D(1, 4)) >= AMBANG, 1);
-        U{(arah < 0) + 1}(end+1) = abs(D(max(k - 1, 1), 6));
+        U{(arah < 0) + 1}(end+1) = ub_uji(h, arah);
         pause(0.8);
     end
 end
@@ -308,6 +309,58 @@ S.simpanKonfig('lim', lim);
 fprintf('  Batas aman: %d .. %d count (margin %.0f%% dari daerah ringan di tiap sisi)\n', lim, 100*C.MARGIN);
 end
 
+function deadzone_posisi(a, S, C, lim, D, ub)
+% u_b di beberapa posisi di dalam daerah aman, ke dua arah. Gesekan berubah sepanjang rel
+% (lebih berat ke ujung), jadi nilai di tengah saja bisa terlalu kecil untuk swing-up.
+% Disimpan sebagai uji 'deadzone' biasa: identifikasi memakai posisi awal tiap uji.
+fprintf('\n[3b] DEADZONE SEPANJANG DAERAH AMAN - %d posisi x 2 arah x %d ulangan\n', ...
+    C.DZ_POSISI, C.DZ_ULANG_POSISI);
+t = max(C.DZ_JARAK_BATAS, round(0.05*diff(lim)));
+pos = round(linspace(lim(1) + t, lim(2) - t, C.DZ_POSISI));
+hasil = nan(numel(pos), 2);          % [u_b +, u_b -] rata-rata per posisi
+macet = 0;
+for i = 1:numel(pos)
+    U = {[], []};
+    for ul = 1:C.DZ_ULANG_POSISI
+        for arah = [1 -1]
+            ke(a, pos(i), D);
+            pause(0.5);
+            h = uji(a, sprintf('DZ %d', arah), 20);
+            S.simpanUji(h, 'deadzone', arah);
+            if h.stop, error('auto:Gagal', 'uji deadzone dihentikan'); end
+            switch h.alasan
+                case 'BERGERAK'
+                    U{(arah < 0) + 1}(end+1) = ub_uji(h, arah);
+                case 'TIDAK_BERGERAK'
+                    macet = macet + 1;
+                    fprintf(2, '    %d count arah %+d: TIDAK bergerak sampai CAP\n', pos(i), arah);
+                case 'BATAS_PREDIKSI'
+                    fprintf(2, '    %d count arah %+d: terlalu dekat batas, uji ini tidak dipakai\n', pos(i), arah);
+                otherwise
+                    error('auto:Gagal', 'uji deadzone berhenti: %s', h.alasan);
+            end
+        end
+    end
+    hasil(i, :) = [mean(U{1}), mean(U{2})];   % mean([]) = NaN
+    fprintf('    %5d count: u_b+ %s | u_b- %s\n', pos(i), mat2str(U{1}, 3), mat2str(U{2}, 3));
+end
+S.titik('deadzone_posisi', {'cx', 'ub_plus', 'ub_minus'}, num2cell([pos(:), hasil]));
+fprintf('  u_b di tengah (awal): + %.3f, - %.3f | terbesar di daerah aman: + %.3f, - %.3f\n', ...
+    ub, max(hasil(:, 1)), max(hasil(:, 2)));
+if macet > 0
+    fprintf(2, ['  PERIKSA: %d uji di DALAM daerah aman tidak bergerak sampai CAP.\n' ...
+        '  Naikkan C.MARGIN (daerah aman lebih sempit) atau perbaiki mekanik, lalu ulangi di sesi baru.\n'], macet);
+end
+ke(a, round(mean(lim)), D);
+end
+
+function u = ub_uji(h, arah)
+% Duty saat cart mulai bergerak (>= 12 count, sama dengan identifikasi.m) pada satu uji DZ.
+Dd = h.data(h.data(:, 3) == 1, :);
+j = find(arah*(Dd(:, 4) - Dd(1, 4)) >= 12, 1);
+u = abs(Dd(max(j - 1, 1), 6));
+end
+
 function [ujung, D, peta] = cari_ujung(a, S, C, arah, D, ub)
 % Jalan ke satu arah sampai cart berhenti sendiri (kecepatan 0; C.BERAT_PERSEN = 0). Di titik itu
 % uji DZ: duty dinaikkan pelan sampai CAP. Bergerak dengan u_b lokal yang wajar -> lanjut;
@@ -337,9 +390,7 @@ for langkah = 1:C.MAKS_LANGKAH_REL
     if ~strcmp(hd.alasan, 'BERGERAK')
         error('auto:Gagal', 'uji gesekan lokal berhenti: %s', hd.alasan);
     end
-    Dd = hd.data(hd.data(:, 3) == 1, :);
-    j = find(arah*(Dd(:, 4) - Dd(1, 4)) >= 12, 1);
-    ubl = abs(Dd(max(j - 1, 1), 6));
+    ubl = ub_uji(hd, arah);
     peta(end+1, :) = [cx, arah, ubl]; %#ok<AGROW>
     fprintf('    %d count: u_b lokal %.3f (tengah %.3f)\n', cx, ubl, ub(k));
     if ubl > ub(k) + C.UB_NAIK_REL

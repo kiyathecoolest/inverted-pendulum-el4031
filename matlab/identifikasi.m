@@ -482,24 +482,44 @@ for arah = [1 -1]
     if isempty(D), continue; end
     nama = nama_arah(arah);
     u = D(:,3);
-    fprintf('Arah %s: u_b = %.3f +/- %.3f, rentang %.3f-%.3f (N=%d)\n', nama, ...
-        mean(D(:,3)), std(D(:,3)), min(D(:,3)), max(D(:,3)), size(D,1));
-    P.(['ub_' nama]) = mean(u);
-    plot(1e3*D(:,2), D(:,3), 'o', 'DisplayName', label_arah(arah));
+    % Kelompokkan uji per posisi (auto_kalibrasi: tengah + beberapa posisi di daerah aman).
+    [x, urut] = sort(D(:,2)); us = u(urut);
+    grup = cumsum([1; diff(x) > 0.01]);          % posisi berjarak > 10 mm = kelompok baru
+    xg = accumarray(grup, x, [], @mean);
+    ug = accumarray(grup, us, [], @mean);
+    ng = accumarray(grup, 1);
+    % Rata-rata per posisi diberi bobot sama: posisi dengan ulangan lebih banyak tidak mendominasi.
+    P.(['ub_' nama]) = mean(ug);
+    P.(['ub_maks_' nama]) = max(ug);
+    fprintf('Arah %s: u_b = %.3f (rata-rata %d posisi), terbesar %.3f, rentang data %.3f-%.3f (N=%d)\n', ...
+        nama, mean(ug), numel(ug), max(ug), min(u), max(u), numel(u));
+    for j = 1:numel(xg)
+        fprintf('    x = %6.1f mm: u_b = %.3f (N=%d)\n', 1e3*xg(j), ug(j), ng(j));
+    end
+    h = plot(1e3*D(:,2), D(:,3), 'o', 'DisplayName', label_arah(arah));
 
     % Apakah bergantung posisi? Bandingkan memakai uji leave-one-out.
-    if size(D,1) >= 8 && range_(D(:,2)) > 0.02
+    if size(D,1) >= 8 && numel(xg) >= 3 && range_(D(:,2)) > 0.02
         e0 = loo(D(:,2), u, 0);
         e2 = loo(D(:,2), u, 2);
         % Perbedaan yang lebih kecil dari 1 tingkat duty tidak dianggap bermakna.
         if e0 > 1/P.duty_level && e2 < 0.9*e0
-            fprintf('  Bergantung posisi: model kuadrat menurunkan error %.0f%%. Cek juga dengan data baru.\n', 100*(1-e2/e0));
+            p = polyfit(D(:,2), u, 2);
+            P.(['ub_poli_' nama]) = p;           % u_b(x) = p(1) x^2 + p(2) x + p(3), x dalam m dari ujung A
+            fprintf('  Bergantung posisi: model kuadrat menurunkan error %.0f%%. Disimpan ub_poli_%s.\n', ...
+                100*(1-e2/e0), nama);
+            xp = linspace(min(x), max(x), 50);
+            plot(1e3*xp, polyval(p, xp), '-', 'Color', h.Color, 'HandleVisibility', 'off');
         else
             fprintf('  Belum ada bukti bergantung posisi (error konstan %.4f, kuadrat %.4f).\n', e0, e2);
         end
     else
-        fprintf('  Data belum cukup untuk menguji pengaruh posisi.\n');
+        fprintf('  Data belum cukup untuk menguji pengaruh posisi (perlu >= 3 posisi, >= 8 uji).\n');
     end
+end
+if isfield(P, 'ub_maks_plus') && isfield(P, 'ub_maks_minus')
+    fprintf(['  Kompensasi deadzone: ub_plus/ub_minus = rata-rata rel; ub_maks_* = titik terberat di\n' ...
+        '  daerah aman (kompensasi sebesar ini bisa membuat cart meloncat di bagian yang ringan).\n']);
 end
 xlabel('Cart position from end A (mm)'); ylabel('Breakaway duty u_b'); legend('Location', 'best');
 pendulum.simpan_gambar(gbr, hasil, 'deadzone');
