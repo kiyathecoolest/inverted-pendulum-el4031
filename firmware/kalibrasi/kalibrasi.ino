@@ -22,7 +22,8 @@
 //
 // PERINTAH UJI OTOMATIS (dipakai matlab/auto_kalibrasi.m)
 //   LIMS                         batas sementara 0..sangat jauh (ujung B belum diketahui)
-//   CARI arah duty ms persen     jalan pelan sampai cart melambat (BERAT) atau MACET, lalu direm
+//   CARI arah duty ms persen     jalan pelan sampai cart melambat (BERAT) atau MACET, lalu direm. persen 0 = hanya MACET.
+//                                MACET_AWAL = macet sebelum bergerak 100 count (duty kurang)
 //   KE tujuan duty ms            pindah ke posisi tujuan (count), lalu direm (SAMPAI)
 //   PUMP duty amp ms rekam       memompa ayunan sampai |theta| >= amp count (AMPLITUDO),
 //                                lalu cart direm dan ayunan bebas direkam selama 'rekam' ms
@@ -60,10 +61,13 @@ constexpr uint32_t PRA_MS = 100;             // rekam sebelum motor menyala
 constexpr uint32_t PASCA_MS = 800;           // rekam sesudah motor dihentikan
 constexpr int NV = 10;                       // jendela kecepatan: 10 sampel = 20 ms
 // Kalibrasi otomatis (auto_kalibrasi.m)
-constexpr int NVL = 25;                      // jendela kecepatan CARI: 25 sampel = 50 ms
-constexpr uint32_t RAMP_MS = 300;            // CARI/KE: duty dinaikkan halus selama ini
-constexpr int V_MIN_CARI = 5;                // count/50 ms: di bawah ini kecepatan belum dipercaya
-constexpr int N_BERAT = 5;                   // berapa sampel berturut-turut lambat = daerah berat
+constexpr int NVL = 100;                     // jendela kecepatan CARI: 100 sampel = 200 ms (meredam gerak tersendat)
+constexpr uint32_t RAMP_MS = 1000;           // CARI/KE: duty dinaikkan halus selama ini (tanpa lonjakan arus)
+constexpr uint32_t CARI_MULAI_MS = 400;      // CARI: kecepatan baru dinilai selama ini sesudah ramp
+constexpr int V_MIN_CARI = 20;               // count/200 ms: di bawah ini kecepatan belum dipercaya
+constexpr int N_BERAT = 50;                  // lambat terus-menerus 100 ms = daerah berat
+constexpr int GESER_MIN = 100;               // CARI: macet sebelum bergerak sejauh ini = duty kurang (MACET_AWAL)
+constexpr uint32_t CARI_MACET_MS = 300;      // CARI/KE: count diam selama ini = macet
 constexpr int PUMP_HYST = 2;                 // count: pita mati tanda theta saat memompa ayunan
 constexpr uint32_t PUMP_MACET_MS = 400;      // PUMP berbalik arah, jadi diam sesaat itu wajar
 constexpr int32_t LIM_SEMENTARA = 1000000000;  // batas B sementara sebelum rel dicari
@@ -105,14 +109,14 @@ uint32_t tStopMs = 150;    // perkiraan awal yang hati-hati, diganti hasil ukur 
 uint32_t bootId = 0;
 
 int32_t cx = 0, ct = 0, x0 = 0, riwayat[NV];
-int32_t riwayatL[NVL];     // CARI: posisi 50 ms lalu
+int32_t riwayatL[NVL];     // CARI: posisi 200 ms lalu
 bool limSementara = false; // LIMS: batas B belum diketahui, cek "harus di tengah" dilewati
 uint32_t pascaMs = PASCA_MS;
 float dutyMode = 0;        // CARI, KE, PUMP: besar duty
 int32_t tujuan = 0;        // KE: posisi tujuan (count)
 int32_t ampCount = 0, ct0 = 0;  // PUMP: amplitudo target dan sudut awal
 int tandaTh = 0;           // PUMP: tanda theta terakhir di luar pita mati
-int32_t vMaks = 0;         // CARI: kecepatan tertinggi (count/50 ms)
+int32_t vMaks = 0;         // CARI: kecepatan tertinggi (count/200 ms)
 int nBerat = 0;
 uint32_t macetMs = MACET_MS;
 uint32_t ilX = 0, ilT = 0, il0 = 0;
@@ -256,7 +260,7 @@ bool bolehMotor(bool perluArah) {
 void langkahUji(uint32_t now) {
   int32_t v20 = cx - riwayat[seq % NV];  // perpindahan selama NV sampel terakhir
   riwayat[seq % NV] = cx;
-  int32_t v50 = cx - riwayatL[seq % NVL];  // perpindahan selama 50 ms terakhir (CARI)
+  int32_t vL = cx - riwayatL[seq % NVL];   // perpindahan selama 200 ms terakhir (CARI)
   riwayatL[seq % NVL] = cx;
   uint32_t msFase = (now - tFaseUs) / 1000;
 
@@ -321,12 +325,17 @@ void langkahUji(uint32_t now) {
   if (mode == CARI) {
     // Jalan pelan ke satu arah sampai cart melambat (daerah berat) atau macet.
     // Cart direm SEBELUM ujung fisik, karena di ujung cart bisa terjepit.
-    if (macet) { akhiriGerak("MACET", true); return; }
+    // Macet sebelum sempat bergerak jauh = duty kurang (bukan ujung rel); laptop akan menaikkan duty.
+    if (macet) { akhiriGerak(arah * geser < GESER_MIN ? "MACET_AWAL" : "MACET", true); return; }
     float f = ramp ? (float)msFase / RAMP_MS : 1.0f;
     motor(arah * f * dutyMode);
-    int32_t v = arah * v50;
-    if (msFase >= RAMP_MS + 100 && v > vMaks) vMaks = v;
-    if (vMaks >= V_MIN_CARI && v * 100 < (int32_t)batasUji * vMaks) {
+    // Kecepatan dirata-rata 200 ms dan baru dinilai setelah gerak stabil, supaya lonjakan
+    // saat cart lepas dari diam atau gerak tersendat tidak dianggap daerah berat.
+    int32_t v = arah * vL;
+    bool nilai = msFase >= RAMP_MS + CARI_MULAI_MS;
+    if (nilai && v > vMaks) vMaks = v;
+    // persen = 0: tidak berhenti karena melambat, hanya saat macet (kecepatan 0).
+    if (nilai && batasUji > 0 && vMaks >= V_MIN_CARI && v * 100 < (int32_t)batasUji * vMaks) {
       if (++nBerat >= N_BERAT) { akhiriGerak("BERAT", true); return; }
     } else {
       nBerat = 0;
@@ -470,14 +479,16 @@ void perintah(char* s) {
     ok("STEP"); mulai(STEP);
   } else if (!strncmp(s, "CARI ", 5)) {
     // CARI <arah +1/-1> <duty> <ms maks> <persen>: jalan sampai kecepatan < persen x kecepatan tertinggi
+    // persen = 0: hanya berhenti saat macet
     float v[4];
     if (bacaAngka(s + 5, v, 4) != 4 || (v[0] != 1 && v[0] != -1) || v[2] < 500 || v[2] > 30000 ||
-        v[3] < 10 || v[3] > 90) {
+        !(v[3] == 0 || (v[3] >= 10 && v[3] <= 90))) {
       tolak("CARI");
       return;
     }
     if (!dutyBoleh(v[1]) || !bolehMotor(true)) return;
     arah = (int)v[0]; dutyMode = v[1]; durasiMs = (uint32_t)v[2]; batasUji = v[3];
+    macetMs = CARI_MACET_MS;
     ok("CARI"); mulai(CARI);
   } else if (!strncmp(s, "KE ", 3)) {
     // KE <posisi tujuan (count)> <duty> <ms maks>
@@ -487,6 +498,7 @@ void perintah(char* s) {
     tujuan = (int32_t)lroundf(v[0]);
     if (tujuan <= limMin || tujuan >= limMax) { tolak("TUJUAN_DI_LUAR_BATAS"); return; }
     arah = tujuan >= cx ? 1 : -1; dutyMode = v[1]; durasiMs = (uint32_t)v[2];
+    macetMs = CARI_MACET_MS;
     ok("KE"); mulai(KE);
   } else if (!strncmp(s, "PUMP ", 5)) {
     // PUMP <duty> <amplitudo (count)> <ms maks memompa> <ms rekam ayunan bebas, cart direm>

@@ -90,9 +90,9 @@ classdef Sesi < handle
                 % ayunan bebas tetap direkam sesudah cart direm.
                 case 'ayun', a = {'SELESAI', 'AMPLITUDO', 'WAKTU_HABIS', 'BATAS_PREDIKSI'};
                 case 'arah', a = {'ARAH_BENAR'};
-                case 'deadzone', a = {'BERGERAK', 'TIDAK_BERGERAK'};
+                case {'deadzone', 'dz_rel'}, a = {'BERGERAK', 'TIDAK_BERGERAK'};
                 case {'step', 'tanda'}, a = {'WAKTU_HABIS', 'BATAS_PREDIKSI'};
-                case 'rel', a = {'BERAT', 'MACET', 'BATAS_PREDIKSI'};
+                case 'rel', a = {'BERAT', 'MACET', 'MACET_AWAL', 'BATAS_PREDIKSI', 'WAKTU_HABIS'};
                 otherwise, a = {};
             end
         end

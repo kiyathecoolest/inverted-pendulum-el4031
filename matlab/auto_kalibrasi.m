@@ -22,9 +22,11 @@ function auto_kalibrasi(port, sesi)
 C.CAP = 0.47;            % duty maksimum awal (sama dengan bawaan firmware)
 C.CAP_MAKS = 0.70;       % CAP boleh dinaikkan sampai sini, dengan persetujuan, jika cart tidak bergerak
 C.TSTOP_MS = 150;        % perkiraan waktu berhenti (bawaan firmware); identifikasi memberi saran
-C.MARGIN = 0.10;         % batas aman = 10% panjang daerah ringan dari tiap ujungnya
-C.BERAT_PERSEN = 50;     % daerah berat: kecepatan turun di bawah 50% kecepatan tertinggi
-C.TAMBAH_DUTY = 0.05;    % duty CARI/KE/PUMP = u_b terbesar + nilai ini
+C.MARGIN = 0.05;         % batas aman = 5% panjang daerah ringan ke dalam dari tiap ujungnya
+C.BERAT_PERSEN = 0;      % 0 = CARI hanya berhenti saat cart diam (kecepatan 0). 10-90 = juga saat melambat
+C.TAMBAH_DUTY = 0.10;    % duty CARI/KE per arah = u_b arah itu + nilai ini (dekat u_b cart tersendat)
+C.UB_NAIK_REL = 0.10;    % ujung daerah aman: u_b lokal > u_b tengah + nilai ini, atau tidak bergerak sampai CAP
+C.MAKS_LANGKAH_REL = 25; % batas jumlah berhenti+uji gesekan per arah
 C.N_DZ = 3;              % ulangan deadzone per arah
 C.LEVEL_STEP = [0.4 0.8];% duty step = u_b + level*(CAP - u_b)
 C.STEP_MS = 400;         % lama motor menyala saat uji step (dihentikan lebih awal jika dekat batas)
@@ -74,8 +76,9 @@ try
     if ~arah_motor(a, S, C), return; end
     ub = deadzone(a, S, C);
     if isempty(ub), return; end
-    d = min(a.status().cap, max(ub) + C.TAMBAH_DUTY);
-    lim = rel_otomatis(a, S, C, d);
+    D = duty_gerak(a, C, ub);      % [arah +, arah -]
+    if isempty(D), return; end
+    [lim, D] = rel_otomatis(a, S, C, D, ub);
     if isempty(lim), return; end
     st = a.status();
     u = round((max(ub) + C.LEVEL_STEP*(st.cap - max(ub)))*S.konfig.duty_level)/S.konfig.duty_level;
@@ -84,10 +87,10 @@ try
             'Naikkan C.CAP di awal file ini, lalu ulangi di sesi baru.\n'], st.cap, max(ub));
         return
     end
-    if ~tanda_theta(a, S, C, lim, d, u(1)), return; end
-    uji_step(a, S, C, lim, d, u);
-    ayun(a, S, C, lim, d, kpr);
-    ke(a, round(mean(lim)), d);
+    if ~tanda_theta(a, S, C, lim, D, u(1)), return; end
+    uji_step(a, S, C, lim, D, u);
+    ayun(a, S, C, lim, D, kpr);
+    ke(a, round(mean(lim)), D);
 catch e
     try, a.kirim('STOP'); catch, end
     if any(strcmp(e.identifier, {'alat:Ditolak', 'alat:TanpaJawaban', 'auto:Gagal'}))
@@ -249,25 +252,46 @@ ub = [max(U{1}), max(U{2})];
 fprintf('  u_b arah +: %s | arah -: %s\n', mat2str(U{1}, 3), mat2str(U{2}, 3));
 end
 
-function lim = rel_otomatis(a, S, C, d)
+function D = duty_gerak(a, C, ub)
+% Duty untuk CARI/KE per arah: [arah +, arah -] = u_b arah itu + C.TAMBAH_DUTY.
+% Dekat u_b cart bergerak tersendat, jadi pencarian rel dan perpindahan butuh sisa duty.
+D = ub + C.TAMBAH_DUTY;
+while max(D) > a.status().cap + 1e-6
+    fprintf(2, '  Duty gerak %s butuh CAP lebih tinggi.\n', mat2str(D, 3));
+    if ~naik_cap(a, C), break; end
+end
+cap = a.status().cap;
+if any(min(D, cap) < ub + 0.03)
+    fprintf(2, '  CAP %.2f terlalu dekat dengan u_b %s: cart akan tersendat. Dibatalkan.\n', cap, mat2str(ub, 3));
+    D = [];
+    return
+end
+D = min(D, cap);
+fprintf('  Duty gerak: arah + %.3f, arah - %.3f\n', D);
+end
+
+function [lim, D] = rel_otomatis(a, S, C, D, ub)
 disp(newline + "[3] BATAS REL AMAN - cart berjalan pelan ke A, ke B, lalu ke A lagi");
-fprintf('  duty %.3f, berhenti saat kecepatan < %d%% kecepatan tertinggi atau macet\n', d, C.BERAT_PERSEN);
+disp('  Cart jalan sampai berhenti sendiri (kecepatan 0). Di titik itu duty dinaikkan sampai CAP:');
+disp('  bergerak = hanya titik seret, lanjut; tidak bergerak = ujung, lalu cart kembali ke tengah.');
+fprintf('  Juga ujung jika duty mulai gerak di titik itu > u_b tengah + %.2f.\n', C.UB_NAIK_REL);
 lim = [];
 urut = [-1 1 -1];
 batas = zeros(1, 3);
+peta = zeros(0, 3);                 % [posisi, arah, u_b lokal (NaN = tidak bergerak sampai CAP)]
+tengah = a.posisi();                % posisi awal (sekitar tengah) sebelum ujung B diketahui
 for i = 1:3
-    h = uji(a, sprintf('CARI %d %.4f 20000 %d', urut(i), d, C.BERAT_PERSEN), 30);
-    S.simpanUji(h, 'rel', urut(i), d);
-    if h.stop || ~any(strcmp(h.alasan, alat.Sesi.alasanValid('rel')))
-        if strcmp(h.alasan, 'MACET') || strcmp(h.alasan, 'TIDAK_BERGERAK')
-            fprintf(2, '  Cart tidak bisa bergerak. Jika terjepit di ujung: MATIKAN daya, lepaskan dengan tangan.\n');
-        end
-        error('auto:Gagal', 'pencarian rel berhenti: %s', h.alasan);
-    end
-    g = h.data(h.data(:, 3) == 1, 4);
-    batas(i) = g(end);              % posisi saat motor dihentikan = awal daerah berat
-    fprintf('  %s: berhenti (%s) di %d count\n', nama_ujung(urut(i)), h.alasan, batas(i));
-    pause(0.5);
+    [batas(i), D, p] = cari_ujung(a, S, C, urut(i), D, ub);
+    peta = [peta; p]; %#ok<AGROW>
+    fprintf('  %s: ujung daerah aman di %d count\n', nama_ujung(urut(i)), batas(i));
+    % Langsung kembali ke tengah: cart tidak dibiarkan menekan ujung (bisa terjepit).
+    if i >= 2, tengah = round((batas(1) + batas(2))/2); end
+    pause(0.3);
+    ke(a, tengah, D);
+    pause(0.3);
+end
+if ~isempty(peta)
+    S.titik('gesekan_rel', {'cx', 'arah', 'ub_lokal'}, num2cell(peta));
 end
 A = max(batas([1 3])); B = batas(2);
 panjang = B - A;
@@ -284,7 +308,51 @@ S.simpanKonfig('lim', lim);
 fprintf('  Batas aman: %d .. %d count (margin %.0f%% dari daerah ringan di tiap sisi)\n', lim, 100*C.MARGIN);
 end
 
-function ok = tanda_theta(a, S, ~, lim, d, u)
+function [ujung, D, peta] = cari_ujung(a, S, C, arah, D, ub)
+% Jalan ke satu arah sampai cart berhenti sendiri (kecepatan 0; C.BERAT_PERSEN = 0). Di titik itu
+% uji DZ: duty dinaikkan pelan sampai CAP. Bergerak dengan u_b lokal yang wajar -> lanjut;
+% tidak bergerak sampai CAP (atau u_b lokal terlalu tinggi) -> ujung daerah aman.
+k = (arah < 0) + 1;
+peta = zeros(0, 3);
+ujung = [];
+for langkah = 1:C.MAKS_LANGKAH_REL
+    h = uji(a, sprintf('CARI %d %.4f 20000 %d', arah, D(k), C.BERAT_PERSEN), 35);
+    S.simpanUji(h, 'rel', arah, D(k));
+    if h.stop || ~any(strcmp(h.alasan, [alat.Sesi.alasanValid('rel'), {'MACET_AWAL', 'WAKTU_HABIS'}]))
+        error('auto:Gagal', 'pencarian rel berhenti: %s', h.alasan);
+    end
+    [cx, ~] = a.posisi();
+    if strcmp(h.alasan, 'BATAS_PREDIKSI')       % sisi A: sudah dekat ujung fisik (count 0)
+        ujung = cx; return
+    end
+    if strcmp(h.alasan, 'WAKTU_HABIS'), continue; end
+    % Uji gesekan lokal: duty naik pelan sampai CAP.
+    hd = uji(a, sprintf('DZ %d', arah), 20);
+    S.simpanUji(hd, 'dz_rel', arah);
+    if strcmp(hd.alasan, 'TIDAK_BERGERAK')
+        peta(end+1, :) = [cx, arah, NaN]; %#ok<AGROW>
+        fprintf('    %d count: tidak bergerak sampai CAP -> ujung\n', cx);
+        ujung = cx; return
+    end
+    if ~strcmp(hd.alasan, 'BERGERAK')
+        error('auto:Gagal', 'uji gesekan lokal berhenti: %s', hd.alasan);
+    end
+    Dd = hd.data(hd.data(:, 3) == 1, :);
+    j = find(arah*(Dd(:, 4) - Dd(1, 4)) >= 12, 1);
+    ubl = abs(Dd(max(j - 1, 1), 6));
+    peta(end+1, :) = [cx, arah, ubl]; %#ok<AGROW>
+    fprintf('    %d count: u_b lokal %.3f (tengah %.3f)\n', cx, ubl, ub(k));
+    if ubl > ub(k) + C.UB_NAIK_REL
+        ujung = cx; return                      % gesekan jauh di atas nilai tengah: daerah berat
+    end
+    % Gesekan masih wajar: lanjut dengan duty yang cukup untuk titik ini.
+    D(k) = min(a.status().cap, max(D(k), ubl + C.TAMBAH_DUTY));
+end
+ujung = a.posisi();
+fprintf(2, '  Batas langkah tercapai (%d); posisi sekarang dipakai sebagai ujung.\n', C.MAKS_LANGKAH_REL);
+end
+
+function ok = tanda_theta(a, S, ~, lim, D, u)
 % Cart dipercepat ke +x: batang yang menggantung harus tertinggal ke -x, jadi theta awalnya negatif.
 disp(newline + "[4] TANDA THETA dari gerak cart");
 ok = false;
@@ -292,7 +360,7 @@ hasil = zeros(1, 2);
 arahList = [1 -1];
 for j = 1:2
     arah = arahList(j);
-    ke(a, round(mean(lim) - arah*0.2*diff(lim)), d);
+    ke(a, round(mean(lim) - arah*0.2*diff(lim)), D);
     tunggu_diam(a, 'batang');
     h = uji(a, sprintf('STEP %.4f 150 R 1500', arah*u), 10);
     S.simpanUji(h, 'tanda', arah, u, 'R');
@@ -323,7 +391,7 @@ fprintf('  Tanda theta %+d: mendorong ujung bawah batang ke +x menaikkan theta.\
 ok = true;
 end
 
-function uji_step(a, S, C, lim, d, u)
+function uji_step(a, S, C, lim, D, u)
 disp(newline + "[5] UJI STEP MOTOR");
 fprintf('  duty %s, %d ms, per duty per arah: %s\n', mat2str(u, 3), C.STEP_MS, strjoin(C.HENTI_STEP, ' '));
 rentang = diff(lim);
@@ -331,7 +399,7 @@ for duty = u
     for henti = C.HENTI_STEP
         for arah = [1 -1]
             if arah > 0, mulai = lim(1) + 0.1*rentang; else, mulai = lim(2) - 0.1*rentang; end
-            ke(a, round(mulai), d);
+            ke(a, round(mulai), D);
             tunggu_diam(a, 'batang');
             h = uji(a, sprintf('STEP %.4f %d %s', arah*duty, C.STEP_MS, henti{1}), 10);
             S.simpanUji(h, 'step', arah, duty, henti{1});
@@ -343,12 +411,13 @@ for duty = u
 end
 end
 
-function ayun(a, S, C, lim, d, kpr)
+function ayun(a, S, C, lim, D, kpr)
 disp(newline + "[6] AYUNAN BEBAS - cart memompa ayunan, lalu direm selama perekaman");
 amp = round(C.AMP_DEG/360*kpr);
+d = max(D);                    % PUMP bolak-balik: duty yang cukup untuk kedua arah
 cap = a.status().cap;
 for i = 1:C.N_AYUN
-    ke(a, round(mean(lim)), d);
+    ke(a, round(mean(lim)), D);
     tunggu_diam(a, 'batang');
     h = uji(a, sprintf('PUMP %.4f %d 15000 %d', d, amp, round(1e3*C.REKAM_AYUN_S)), 25 + C.REKAM_AYUN_S);
     S.simpanUji(h, 'ayun');
@@ -371,13 +440,33 @@ function h = uji(a, perintah, batasS)
 o = alat.panel_kalibrasi();
 o.langsung = false;    % grafik digambar sesudah tiap uji agar heartbeat tidak telat
 h = a.uji(perintah, batasS, true, o);
+if strcmp(h.alasan, 'TANPA_AKHIR')
+    % Data berhenti di tengah uji: biasanya ESP32 ter-reset saat motor menyala.
+    boot = a.boot;
+    try
+        st = a.status();
+        reset = ~strcmp(st.boot, boot);
+    catch
+        reset = true;
+    end
+    if reset
+        error('auto:Gagal', ['ESP32 RESET saat motor menyala (%s). Cek catu daya motor (tegangan turun?), ' ...
+            'GND bersama ESP32-driver-catu daya, dan kabel USB/encoder dekat kabel motor (noise)'], perintah);
+    end
+    error('auto:Gagal', 'ESP32 berhenti mengirim data saat %s. Cek kabel USB.', perintah);
+end
 end
 
-function ke(a, tujuan, d)
+function ke(a, tujuan, D)
+% Pindah ke posisi tujuan dengan duty arah gerak itu (D = [arah +, arah -]).
 [cx, ~] = a.posisi();
 if abs(cx - tujuan) < 15, return; end
-h = uji(a, sprintf('KE %d %.4f 15000', tujuan, d), 25);
+d = D((tujuan < cx) + 1);
+h = uji(a, sprintf('KE %d %.4f 15000', tujuan, d), 30);
 if h.stop || ~any(strcmp(h.alasan, {'SAMPAI', 'BATAS_PREDIKSI'}))
+    if strcmp(h.alasan, 'MACET')
+        fprintf(2, '  Cart tidak bisa bergerak. Jika terjepit di ujung: MATIKAN daya, lepaskan dengan tangan.\n');
+    end
     error('auto:Gagal', 'pindah ke %d count berhenti: %s', tujuan, h.alasan);
 end
 end
