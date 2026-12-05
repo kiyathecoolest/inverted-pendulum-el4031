@@ -15,7 +15,8 @@ C1 dan C2 memakai swing-up yang sama. Rencana dan daftar tugas ada di [plan.md](
 |---|---|---|---|
 | `hardware/foto`, `wiring`, `datasheet` | Foto alat dan label, wiring aktual, datasheet | Phase 1 (Task 1–2) | Kosong |
 | `firmware/kalibrasi` | Uji komponen dan pengiriman data mentah | Phase 1 | Siap |
-| `matlab/lab_kalibrasi.m` | Menu uji kalibrasi + grafik real-time + pencatat CSV | Phase 1 | Siap; diuji dengan ESP32 tiruan, belum di alat |
+| `matlab/auto_kalibrasi.m` | Kalibrasi otomatis satu perintah (disarankan) | Phase 1 | Baru; dicek dengan data sintetis, belum di alat |
+| `matlab/lab_kalibrasi.m` | Menu uji kalibrasi manual (cadangan, untuk mengulang satu uji) | Phase 1 | Siap; diuji dengan ESP32 tiruan, belum di alat |
 | `matlab/+alat/` | Komunikasi serial ESP32, grafik real-time, penyimpanan CSV (dipakai kedua menu) | Phase 1–4 | Siap |
 | `data/<sesi>/` | CSV mentah dan hasil olahan; dibuat otomatis per sesi | Phase 1–4 | Kosong |
 | `matlab/identifikasi.m` | Data CSV → parameter + validasi model | Phase 1 (Task 3) | Siap |
@@ -75,7 +76,8 @@ Menu berjalan di Command Window. Selama setiap uji, jendela grafik menampilkan s
 1. **Kalibrasi:** upload `firmware/kalibrasi`, lalu ikuti [docs/panduan_kalibrasi.md](docs/panduan_kalibrasi.md).
 
    ```matlab
-   lab_kalibrasi('COM5', '2026-12-06_alat2');
+   auto_kalibrasi('COM5', '2026-12-06_alat2');   % otomatis (disarankan), langsung menjalankan identifikasi
+   lab_kalibrasi('COM5', '2026-12-06_alat2');    % menu manual, cadangan untuk mengulang satu uji
    ```
 
 2. **Identifikasi, simulasi, dan ekspor:** jalankan dari folder `matlab`. Simulasi membutuhkan Control System Toolbox. Periksa semua grafik dan peringatan sebelum ekspor.

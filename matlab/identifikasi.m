@@ -36,20 +36,28 @@ end
 if ~isfield(P, 'duty_level'), belum{end+1} = 'duty_level (menu 1)'; end
 [P, belum] = ukuran_fisik(P, belum, k);
 [P, belum] = skala(P, belum, folder);
-if ~all(isfield(P, {'m_per_count', 'rad_per_count', 'duty_level'}))
-    fprintf(2, 'Data menu 1, 3, atau 4 belum lengkap. Analisis lain tidak bisa dilanjutkan.\n');
+if ~all(isfield(P, {'rad_per_count', 'duty_level'}))
+    fprintf(2, 'Skala sudut atau info PWM belum ada. Analisis lain tidak bisa dilanjutkan.\n');
+    P = simpan(P, belum, hasil);
+    return
+end
+
+% Urutan: ayunan (butuh skala sudut saja) -> kopling (memberi skala cart jika tidak ada
+% data penggaris) -> semua yang butuh meter.
+T = muat_indeks(folder);
+S = T(strcmp(T.uji, 'step'), :);
+[P, belum] = ayun(P, belum, folder, T(strcmp(T.uji, 'ayun'), :), hasil);
+[P, belum] = kopling(P, belum, folder, S, hasil);
+if ~isfield(P, 'm_per_count')
+    belum{end+1} = 'm_per_count';
+    fprintf(2, 'Skala cart belum ada (penggaris menu 3, atau kopling dari ayunan + step).\n');
     P = simpan(P, belum, hasil);
     return
 end
 [P, belum] = rel(P, belum, folder);
-
-T = muat_indeks(folder);
-[P, belum] = ayun(P, belum, folder, T(strcmp(T.uji, 'ayun'), :), hasil);
 [P, belum] = deadzone(P, belum, folder, T(strcmp(T.uji, 'deadzone'), :), hasil);
-S = T(strcmp(T.uji, 'step'), :);
 [P, belum] = motor(P, belum, folder, S, hasil);
 [P, belum] = berhenti(P, belum, folder, S);
-[P, belum] = kopling(P, belum, folder, S, hasil);
 model_fisik(P);
 P = simpan(P, belum, hasil);
 end
@@ -115,21 +123,22 @@ if isfile(f)
             fprintf(2, '       PERIKSA: baru %d posisi berbeda, minimal 5 yang tersebar.\n', numel(unique(D.mm)));
         end
     else
-        belum{end+1} = 'm_per_count';
-        fprintf(2, 'Cart : TIDAK DIPAKAI, %s\n', pesan);
-        fprintf(2, '       Ulangi menu 3 di sesi baru.\n');
+        fprintf(2, 'Cart : data penggaris TIDAK DIPAKAI, %s\n', pesan);
+        fprintf(2, '       Skala cart akan dihitung dari kopling (jika datanya ada).\n');
     end
 else
-    belum{end+1} = 'm_per_count';
-    fprintf('Cart : BELUM DIUKUR (menu 3)\n');
+    fprintf('Cart : tanpa data penggaris, skala dihitung dari kopling cart-batang (lihat bawah)\n');
 end
 
 f = fullfile(folder, 'titik_skala_sudut.csv');
+fa = fullfile(folder, 'titik_putaran.csv');
 if isfile(f)
     k = skala_sudut(readtable(f));      % count/putaran
+elseif isfile(fa)
+    k = skala_sudut_auto(readtable(fa));
 else
     k = [];
-    fprintf('Sudut: BELUM DIUKUR (menu 4)\n');
+    fprintf('Sudut: BELUM DIUKUR (auto_kalibrasi bagian 1 atau menu 4)\n');
 end
 if isempty(k)
     belum{end+1} = 'rad_per_count';
@@ -197,6 +206,29 @@ if isscalar(kp)
 end
 end
 
+function k = skala_sudut_auto(D)
+% Satu putaran penuh dari posisi menggantung diam, lalu balik. Pemeriksaan sama dengan auto_kalibrasi.
+k = [];
+kp = [];
+for i = 1:height(D)
+    k1 = abs(D.ct_putar(i) - D.ct_awal(i));
+    k2 = abs(D.ct_putar(i) - D.ct_balik(i));
+    if min(k1, k2) < 40 || abs(k1 - k2) > 0.02*max(k1, k2) || ...
+            abs(D.ct_balik(i) - D.ct_awal(i)) > 0.03*k1
+        fprintf(2, 'Sudut: percobaan %d TIDAK DIPAKAI (%d, %d, %d count)\n', i, ...
+            D.ct_awal(i), D.ct_putar(i), D.ct_balik(i));
+        continue
+    end
+    kp(end+1) = (k1 + k2)/2; %#ok<AGROW>
+end
+if isempty(kp)
+    fprintf(2, 'Sudut: BELUM ADA PERCOBAAN YANG LAYAK\n');
+    return
+end
+k = mean(kp);
+fprintf('Sudut: %.4e rad/count = %.1f count/putaran (satu putaran penuh, N=%d)\n', 2*pi/k, k, numel(kp));
+end
+
 function [k, pesan] = cek_putaran(p, ct)
 % Pemeriksaan yang sama ada di matlab/lab_kalibrasi.m (cek_putaran). Samakan jika diubah.
 TOL = 0.05;                             % batas error tiap langkah (putaran)
@@ -229,12 +261,26 @@ ambil = @(n) D.cx(find(strcmp(D.nama, n), 1, 'last')) * P.m_per_count;  % ukuran
 P.x_min = ambil('aman_A');
 P.x_max = ambil('aman_B');
 P.x_ref = (P.x_min + P.x_max)/2;
-P.panjang_rel = ambil('ujung_B');
-nol = D.cx(strcmp(D.nama, 'nol_ulang')) * P.m_per_count;
 f = fullfile(folder, 'titik_cek_nol.csv');
-fprintf('Total %.1f mm, daerah aman %.1f..%.1f mm (+/-%.1f mm dari tengah)\n', ...
-    1e3*[P.panjang_rel, P.x_min, P.x_max, (P.x_max-P.x_min)/2]);
-fprintf('Pengulangan nol: %.2f s.d. %.2f mm\n', 1e3*min(nol), 1e3*max(nol));
+if any(strcmp(D.nama, 'ujung_B'))                 % menu 2 (manual)
+    P.panjang_rel = ambil('ujung_B');
+    fprintf('Total %.1f mm, daerah aman %.1f..%.1f mm (+/-%.1f mm dari tengah)\n', ...
+        1e3*[P.panjang_rel, P.x_min, P.x_max, (P.x_max-P.x_min)/2]);
+else                                              % auto_kalibrasi: ujung fisik B tidak disentuh
+    bA = ambil('berat_A'); bB = ambil('berat_B');
+    fprintf('Daerah ringan %.1f..%.1f mm dari ujung A, daerah aman %.1f..%.1f mm (+/-%.1f mm dari tengah)\n', ...
+        1e3*[bA, bB, P.x_min, P.x_max, (P.x_max-P.x_min)/2]);
+    fprintf('Pengulangan awal daerah berat di A: %.2f dan %.2f mm\n', 1e3*bA, 1e3*ambil('berat_A_ulang'));
+    if isfield(P, 'm_per_count_sumber')
+        fprintf(['Skala cart dari kopling. Pemeriksa opsional: geser cart dengan tangan sejauh yang\n' ...
+            'terbaca di penggaris dan bandingkan dengan count x %.4e m/count (atau menu 3 lab_kalibrasi).\n'], ...
+            P.m_per_count);
+    end
+end
+nol = D.cx(strcmp(D.nama, 'nol_ulang')) * P.m_per_count;
+if ~isempty(nol)
+    fprintf('Pengulangan nol: %.2f s.d. %.2f mm\n', 1e3*min(nol), 1e3*max(nol));
+end
 if isfile(f)
     c = readtable(f);
     fprintf('Nol sesudah uji motor: %s mm (bandingkan dengan sebaran di atas)\n', ...
@@ -246,15 +292,31 @@ end
 function [P, belum] = ayun(P, belum, folder, T, hasil)
 fprintf('\n--- Ayunan bebas ---\n');
 W = []; gbr = figure('Visible', 'off', 'Position', [50 50 900 600]);
+% Batas gerak cart selama ayunan bebas: 0,5 mm jika skala cart sudah ada (penggaris),
+% selain itu 0,5% panjang daerah aman (skala cart dari kopling baru dihitung sesudah ini).
+batasGeser = NaN;
+if isfield(P, 'm_per_count')
+    batasGeser = 0.5e-3/P.m_per_count;
+elseif isfile(fullfile(folder, 'titik_rel.csv'))
+    R = readtable(fullfile(folder, 'titik_rel.csv'), 'TextType', 'char');
+    ambil = @(n) R.cx(find(strcmp(R.nama, n), 1, 'last'));
+    batasGeser = 0.005*(ambil('aman_B') - ambil('aman_A'));
+end
 for i = 1:height(T)
     L = muat_log(folder, T.berkas{i});
-    geser = (max(L.cx) - min(L.cx)) * P.m_per_count;
-    if geser > 0.5e-3
-        fprintf('%s: DILEWATI, cart bergeser %.2f mm (klem belum kuat)\n', T.berkas{i}, 1e3*geser);
+    % Data PUMP (auto_kalibrasi): hanya bagian sesudah cart direm yang merupakan ayunan bebas.
+    bebas = any(L.fase == 2);
+    if bebas
+        g = L.fase == 2;
+        L = struct('t', L.t(g), 'fase', L.fase(g), 'cx', L.cx(g), 'ct', L.ct(g), 'duty', L.duty(g));
+    end
+    geser = max(L.cx) - min(L.cx);
+    if geser > batasGeser
+        fprintf('%s: DILEWATI, cart bergeser %d count (klem/rem kurang kuat)\n', T.berkas{i}, geser);
         continue
     end
     th = L.ct * P.rad_per_count;
-    [t, y, periode, pesan] = potong_ayun(L.t, th);
+    [t, y, periode, pesan] = potong_ayun(L.t, th, bebas);
     if isempty(t)
         fprintf('%s: DILEWATI, %s\n', T.berkas{i}, pesan);
         continue
@@ -319,8 +381,9 @@ function p = abs_p(p)
 p(1:3) = abs(p(1:3));  % omega, redaman, dan gesekan tidak boleh negatif
 end
 
-function [t, y, periode, pesan] = potong_ayun(t0, th0)
+function [t, y, periode, pesan] = potong_ayun(t0, th0, bebas)
 % Buang bagian saat batang masih dipegang, ditambah setengah ayunan pertama.
+% bebas = true: data sudah dimulai saat batang bebas (PUMP), tidak ada bagian dipegang.
 t = []; y = []; periode = []; pesan = '';
 dt = 0.004;
 tg = (t0(1):dt:t0(end))';
@@ -328,7 +391,9 @@ th = interp1(t0, th0, tg);
 n = round(0.4/dt);
 rentang = movmax(th, [0 n]) - movmin(th, [0 n]);
 pegang = find(rentang < deg2rad(1) & abs(th) > deg2rad(4), 1, 'last');
-if isempty(pegang)
+if bebas
+    pegang = 1;
+elseif isempty(pegang)
     pegang = 1;
     pesan = 'saat batang ditahan tidak terdeteksi; periksa awal rekaman pada grafik';
 else
@@ -638,12 +703,17 @@ if ~isfield(P, 'omega') || height(T) == 0
     fprintf('BELUM BISA dihitung (perlu ayunan menu 5 dan step menu 8)\n');
     return
 end
+% x dalam meter jika skala penggaris ada, selain itu dalam count. Kecepatan cart dinormalkan
+% (vn = v/vs) supaya batas pencarian tidak bergantung skala: c*v = (c*vs)*vn, dan c*vs adalah
+% kecepatan sudut (rad/s) yang besarnya selalu di sekitar 0,1-10.
+punyaSkala = isfield(P, 'm_per_count');
+if punyaSkala, skalaX = P.m_per_count; else, skalaX = 1; end
 C = []; rm = []; contoh = [];
 for i = 1:height(T)
     L = muat_log(folder, T.berkas{i});
     dt = 0.002;
     t = (L.t(1):dt:L.t(end))';
-    x = interp1(L.t, L.cx, t) * P.m_per_count;
+    x = interp1(L.t, L.cx, t) * skalaX;
     th = interp1(L.t, L.ct, t) * P.rad_per_count;
     pra = t < 0.09;
     diam = max(th(pra)) - min(th(pra));
@@ -651,27 +721,50 @@ for i = 1:height(T)
     th = th - mean(th(pra));
     % Hanya kecepatan cart yang dibutuhkan (tanpa turunan kedua yang penuh noise).
     v = gradient(smoothdata(x, 'sgolay', 15), dt);
-    f = @(c) mean((sim_kopling(c, v, P, dt) - th).^2);
-    [c1, e1] = fminbnd(f, -3*P.c_teori, 0);
-    [c2, e2] = fminbnd(f, 0, 3*P.c_teori);
-    if e1 < e2, c = c1; e = e1; else, c = c2; e = e2; end
-    C(end+1) = c; rm(end+1) = rad2deg(sqrt(e)); %#ok<AGROW>
-    if isempty(contoh), contoh = {t, th, sim_kopling(c, v, P, dt), T.berkas{i}}; end
+    vs = max(abs(v));
+    if vs == 0, continue; end
+    vn = v/vs;
+    f = @(cn) mean((sim_kopling(cn, vn, P, dt) - th).^2);
+    [c1, e1] = fminbnd(f, -20, 0);
+    [c2, e2] = fminbnd(f, 0, 20);
+    if e1 < e2, cn = c1; e = e1; else, cn = c2; e = e2; end
+    C(end+1) = cn/vs; rm(end+1) = rad2deg(sqrt(e)); %#ok<AGROW>
+    if isempty(contoh), contoh = {t, th, sim_kopling(cn, vn, P, dt), T.berkas{i}}; end
 end
 if isempty(C)
     belum{end+1} = 'c_ukur';
     fprintf('Tidak ada data layak: batang harus benar-benar diam sebelum tiap step.\n');
     return
 end
-P.c_ukur = median(C);
-fprintf('c ukur = %.3f +/- %.3f 1/m (N=%d), w^2/g = %.3f, rasio %.3f, RMSE median %.2f deg\n', ...
-    P.c_ukur, std(C), numel(C), P.c_teori, P.c_ukur/P.c_teori, median(rm));
-if P.c_ukur <= 0
-    fprintf(2, 'TANDA SALAH: arah theta tidak cocok dengan arah x. Ulangi menu 1. JANGAN lanjut ke balancing.\n');
-elseif abs(P.c_ukur/P.c_teori - 1) > 0.1
-    fprintf(2, 'PERIKSA: selisih > 10%%. Cek skala x/sudut, klem saat uji ayun, dan selip sabuk.\n');
+c = median(C);
+if c <= 0
+    belum{end+1} = 'c_ukur';
+    fprintf(2, ['TANDA SALAH: arah theta tidak cocok dengan arah x (c = %.3g). JANGAN lanjut ke balancing.\n' ...
+        'auto_kalibrasi: ulangi di sesi baru (tanda diuji otomatis). Manual: ulangi menu 1.\n'], c);
+    return
+end
+if punyaSkala
+    P.c_ukur = c;
+    fprintf('c ukur = %.3f +/- %.3f 1/m (N=%d), w^2/g = %.3f, rasio %.3f, RMSE median %.2f deg\n', ...
+        P.c_ukur, std(C), numel(C), P.c_teori, P.c_ukur/P.c_teori, median(rm));
+    if abs(P.c_ukur/P.c_teori - 1) > 0.1
+        fprintf(2, 'PERIKSA: selisih > 10%%. Cek skala x/sudut, klem saat uji ayun, dan selip sabuk.\n');
+    else
+        fprintf('Tanda theta terhadap x BENAR dan besarnya cocok dengan teori (< 10%%).\n');
+    end
 else
-    fprintf('Tanda theta terhadap x BENAR dan besarnya cocok dengan teori (< 10%%).\n');
+    % Untuk benda kaku yang berayun pada poros: c = m l/Jp = omega^2/g (persis, lihat pendulum.fisik).
+    % Jadi c dalam rad/count dibagi c dalam rad/m memberi m/count.
+    P.m_per_count = c/P.c_teori;
+    P.m_per_count_sumber = 'kopling';
+    P.c_ukur = P.c_teori;
+    fprintf('c = %.4e rad/count (N=%d, sebaran %.1f%%), RMSE median %.2f deg\n', c, numel(C), ...
+        100*std(C)/c, median(rm));
+    fprintf('Skala cart = c / (w^2/g) = %.4e m/count (%.2f count/mm)\n', P.m_per_count, 1e-3/P.m_per_count);
+    fprintf('Tanda theta terhadap x BENAR. Besar c tidak bisa diperiksa terpisah karena dipakai untuk skala.\n');
+    if std(C) > 0.1*c
+        fprintf(2, 'PERIKSA: sebaran c antar uji > 10%%, jadi skala cart kurang pasti. Cek grafik kopling.\n');
+    end
 end
 gbr = figure('Visible', 'off');
 plot(contoh{1}, rad2deg(contoh{2}), 'b', contoh{1}, rad2deg(contoh{3}), 'r--'); grid on;

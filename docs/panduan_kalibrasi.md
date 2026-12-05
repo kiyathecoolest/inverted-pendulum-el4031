@@ -2,6 +2,47 @@
 
 Panduan ini menjelaskan cara **mencari setiap nilai**: rumusnya, langkah di lab, program yang dipakai, dan syarat datanya layak dipakai. Jangan mengisi nilai yang belum diukur dengan tebakan.
 
+## 0. Kalibrasi otomatis (disarankan)
+
+Satu perintah menjalankan semua uji. Manusia hanya dibutuhkan sekitar 3 menit di awal, saat daya motor mati. Persiapan kelistrikan, keselamatan, dan upload firmware tetap mengikuti bagian 3.
+
+```matlab
+auto_kalibrasi('COM5', '2026-12-06_alat2');   % pakai nama sesi BARU setiap kali
+```
+
+**Bagian 1 — daya motor MATI (manusia):**
+
+| Langkah | Yang dilakukan | Menggantikan |
+|---|---|---|
+| a. Ukuran fisik | Ketik M, m, l (dan L jika diukur), sekali ukur. Dilewati jika sudah ada di sesi | Menu 11 |
+| b. Skala sudut | Tahan cart. Putar batang **satu putaran penuh** (arah bebas), lepaskan, biarkan diam sendiri, Enter. Lalu satu putaran balik, Enter. **Tidak perlu tanda acuan dan PPR:** posisi menggantung diam selalu sama karena gravitasi | Menu 4 |
+| c. Titik nol cart | Dorong cart ke ujung A sampai mentok (cara yang sama dengan `lab_kendali`), Enter. Geser ke tengah, Enter | Menu 2 (sebagian) |
+
+**Bagian 2 — daya motor MENYALA (otomatis, sekitar 10–15 menit).** Satu orang tetap memegang pemutus daya.
+
+| Urutan | Yang dilakukan alat | Menggantikan |
+|---|---|---|
+| 1. Arah motor | Uji DIR kedua arah, tanda motor dibalik lewat program jika perlu | Menu 6 |
+| 2. Deadzone $u_b$ | 3 kali per arah di tengah rel | Menu 7 |
+| 3. **Batas rel aman** | Cart berjalan pelan ke A, ke B, lalu ke A lagi. Cart **direm saat kecepatannya turun di bawah 50%** (mulai masuk daerah berat), atau saat macet, jadi tidak sampai terjepit di ujung. Batas aman = 10% ke dalam dari tiap titik itu. Dua kali ke A juga memeriksa count yang hilang | Menu 2 dan 10 |
+| 4. Tanda θ | Cart didorong singkat ke +x dan −x. Batang harus tertinggal ke arah sebaliknya; jika tidak, tanda θ dibalik lewat program | Menu 1 dan bagian 4.8 |
+| 5. Uji step | 2 tingkat duty × 2 arah × (2 direm + 1 dilepas). Cart dipindah otomatis ke posisi awal dan menunggu batang diam | Menu 8 |
+| 6. Ayunan bebas | Cart memompa ayunan sampai 12°, lalu **direm** dan ayunan bebas direkam 20 s. Tidak perlu klem | Menu 5 |
+
+Setelah itu `identifikasi` dijalankan otomatis.
+
+**Skala cart tanpa penggaris dan tanpa data pulley.** Untuk benda kaku yang berayun pada poros, $c=ml/J_p=\omega^2/g$ (persis). $\omega$ diukur dari **periode** ayunan, jadi tidak bergantung pada skala apa pun. Uji step memberi $c$ dalam rad/count cart, sehingga
+
+$$k_x\;[\text{m/count}]=\frac{c\;[\text{rad/count}]}{\omega^2/g\;[\text{rad/m}]}$$
+
+Konsekuensinya, $c$ tidak lagi bisa dipakai untuk memeriksa skala (dia sudah dipakai untuk menghitungnya), tetapi **tandanya** tetap diperiksa. Jika ingin pemeriksa terpisah, jalankan menu 3 `lab_kalibrasi` di sesi yang sama: data penggaris otomatis dipakai dan $c$ kembali menjadi pemeriksa.
+
+**Nilai yang ditetapkan tim** (bagian atas `auto_kalibrasi.m`, bukan hasil ukur): CAP 0,47 (boleh naik sampai 0,70 dengan persetujuan jika cart tidak bergerak), TSTOP 150 ms, margin rel 10%, ambang daerah berat 50%, duty uji = $u_b$ + 0,05, level step, amplitudo ayunan 12°. Ubah di sana jika perlu.
+
+**Jika berhenti di tengah:** pesan merah menjelaskan penyebabnya. Data yang sudah direkam tetap tersimpan. Perbaiki penyebabnya, lalu ulangi di **sesi baru**. Untuk mengulang satu uji saja, menu lama di bawah (`lab_kalibrasi`) tetap bisa dipakai.
+
+Bagian 1–7 di bawah adalah prosedur manual, sebagai cadangan dan sebagai penjelasan rumus.
+
 ## 1. Pembagian tugas program
 
 ```

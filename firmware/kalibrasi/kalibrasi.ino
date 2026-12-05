@@ -19,11 +19,19 @@
 //   I,level,hz                            jawaban INFO (resolusi dan frekuensi PWM)
 //   S,boot,ref,lim,dir,min,max,cap,tstop,sx,st,sm   jawaban STAT
 //   O,... berhasil   R,... ditolak
+//
+// PERINTAH UJI OTOMATIS (dipakai matlab/auto_kalibrasi.m)
+//   LIMS                         batas sementara 0..sangat jauh (ujung B belum diketahui)
+//   CARI arah duty ms persen     jalan pelan sampai cart melambat (BERAT) atau MACET, lalu direm
+//   KE tujuan duty ms            pindah ke posisi tujuan (count), lalu direm (SAMPAI)
+//   PUMP duty amp ms rekam       memompa ayunan sampai |theta| >= amp count (AMPLITUDO),
+//                                lalu cart direm dan ayunan bebas direkam selama 'rekam' ms
+//   STEP duty ms R|L [rekam]     sama seperti sebelumnya, lama rekam sesudahnya bisa diatur
 // ============================================================================
 #include <Arduino.h>
 
 // Harus di atas fungsi pertama: Arduino IDE menyisipkan prototipe fungsi di sana.
-enum Mode { IDLE, REC, DIRT, DZ, STEP };
+enum Mode { IDLE, REC, DIRT, DZ, STEP, CARI, KE, PUMP };
 enum Fase { PRA = 0, GERAK = 1, PASCA = 2 };
 
 // ---------------- Pin (sama dengan program lama) ----------------
@@ -51,6 +59,14 @@ constexpr float DZ_RAMP = 0.13f;             // kenaikan duty per detik
 constexpr uint32_t PRA_MS = 100;             // rekam sebelum motor menyala
 constexpr uint32_t PASCA_MS = 800;           // rekam sesudah motor dihentikan
 constexpr int NV = 10;                       // jendela kecepatan: 10 sampel = 20 ms
+// Kalibrasi otomatis (auto_kalibrasi.m)
+constexpr int NVL = 25;                      // jendela kecepatan CARI: 25 sampel = 50 ms
+constexpr uint32_t RAMP_MS = 300;            // CARI/KE: duty dinaikkan halus selama ini
+constexpr int V_MIN_CARI = 5;                // count/50 ms: di bawah ini kecepatan belum dipercaya
+constexpr int N_BERAT = 5;                   // berapa sampel berturut-turut lambat = daerah berat
+constexpr int PUMP_HYST = 2;                 // count: pita mati tanda theta saat memompa ayunan
+constexpr uint32_t PUMP_MACET_MS = 400;      // PUMP berbalik arah, jadi diam sesaat itu wajar
+constexpr int32_t LIM_SEMENTARA = 1000000000;  // batas B sementara sebelum rel dicari
 
 // ---------------- Encoder quadrature 4x ----------------
 portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
@@ -89,6 +105,16 @@ uint32_t tStopMs = 150;    // perkiraan awal yang hati-hati, diganti hasil ukur 
 uint32_t bootId = 0;
 
 int32_t cx = 0, ct = 0, x0 = 0, riwayat[NV];
+int32_t riwayatL[NVL];     // CARI: posisi 50 ms lalu
+bool limSementara = false; // LIMS: batas B belum diketahui, cek "harus di tengah" dilewati
+uint32_t pascaMs = PASCA_MS;
+float dutyMode = 0;        // CARI, KE, PUMP: besar duty
+int32_t tujuan = 0;        // KE: posisi tujuan (count)
+int32_t ampCount = 0, ct0 = 0;  // PUMP: amplitudo target dan sudut awal
+int tandaTh = 0;           // PUMP: tanda theta terakhir di luar pita mati
+int32_t vMaks = 0;         // CARI: kecepatan tertinggi (count/50 ms)
+int nBerat = 0;
+uint32_t macetMs = MACET_MS;
 uint32_t ilX = 0, ilT = 0, il0 = 0;
 int arah = 0;
 float target = 0, dutyNow = 0, batasUji = 0;
@@ -192,6 +218,11 @@ void mulai(Mode m) {
   x0 = cx;
   il0 = ilX + ilT;
   for (int i = 0; i < NV; i++) riwayat[i] = cx;
+  for (int i = 0; i < NVL; i++) riwayatL[i] = cx;
+  ct0 = ct;
+  tandaTh = 0;
+  vMaks = 0;
+  nBerat = 0;
   motorLepas();
   tMulaiUs = tFaseUs = micros();
   nextUs = tMulaiUs + TS_US;
@@ -225,6 +256,8 @@ bool bolehMotor(bool perluArah) {
 void langkahUji(uint32_t now) {
   int32_t v20 = cx - riwayat[seq % NV];  // perpindahan selama NV sampel terakhir
   riwayat[seq % NV] = cx;
+  int32_t v50 = cx - riwayatL[seq % NVL];  // perpindahan selama 50 ms terakhir (CARI)
+  riwayatL[seq % NVL] = cx;
   uint32_t msFase = (now - tFaseUs) / 1000;
 
   if (mode == REC) {
@@ -243,7 +276,7 @@ void langkahUji(uint32_t now) {
     return;
   }
   if (fase == PASCA) {
-    if (msFase >= PASCA_MS) selesai();
+    if (msFase >= pascaMs) selesai();
     return;
   }
 
@@ -265,7 +298,7 @@ void langkahUji(uint32_t now) {
       akhiriGerak(benar ? "ARAH_BENAR" : "ARAH_SALAH", true);
       return;
     }
-  } else if (geser * arah <= -SALAH_ARAH_COUNT) {
+  } else if (mode != PUMP && geser * arah <= -SALAH_ARAH_COUNT) {  // PUMP memang bolak-balik
     dirPlus = dirMinus = false;
     henti("ARAH_SALAH");
     return;
@@ -276,14 +309,75 @@ void langkahUji(uint32_t now) {
     float duty = msFase * 1e-3f * (mode == DZ ? DZ_RAMP : DIR_RAMP);
     if (duty > batasUji) { akhiriGerak("TIDAK_BERGERAK", true); return; }
     motor(arah * duty);
-  } else {
-    if (abs(cx - cxAcuan) >= MACET_COUNT) { cxAcuan = cx; tAcuanUs = now; }
-    if (now - tAcuanUs >= MACET_MS * 1000) { henti("MACET"); return; }
+    return;
+  }
+
+  // Cart/encoder macet: count hampir tidak berubah selama macetMs.
+  // CARI dan KE: hitungan baru dimulai setelah duty selesai dinaikkan.
+  bool ramp = (mode == CARI || mode == KE) && msFase < RAMP_MS;
+  if (ramp || abs(cx - cxAcuan) >= MACET_COUNT) { cxAcuan = cx; tAcuanUs = now; }
+  bool macet = now - tAcuanUs >= macetMs * 1000;
+
+  if (mode == CARI) {
+    // Jalan pelan ke satu arah sampai cart melambat (daerah berat) atau macet.
+    // Cart direm SEBELUM ujung fisik, karena di ujung cart bisa terjepit.
+    if (macet) { akhiriGerak("MACET", true); return; }
+    float f = ramp ? (float)msFase / RAMP_MS : 1.0f;
+    motor(arah * f * dutyMode);
+    int32_t v = arah * v50;
+    if (msFase >= RAMP_MS + 100 && v > vMaks) vMaks = v;
+    if (vMaks >= V_MIN_CARI && v * 100 < (int32_t)batasUji * vMaks) {
+      if (++nBerat >= N_BERAT) { akhiriGerak("BERAT", true); return; }
+    } else {
+      nBerat = 0;
+    }
+    if (msFase >= durasiMs) akhiriGerak("WAKTU_HABIS", true);
+  } else if (mode == KE) {
+    // Pindah ke posisi tujuan, direm saat perkiraan posisi berhenti mencapai tujuan.
+    if (macet) { henti("MACET"); return; }
+    float f = ramp ? (float)msFase / RAMP_MS : 1.0f;
+    motor(arah * f * dutyMode);
+    if ((int64_t)arah * (cx + maju - tujuan) >= 0) { akhiriGerak("SAMPAI", true); return; }
+    if (msFase >= durasiMs) akhiriGerak("WAKTU_HABIS", true);
+  } else if (mode == PUMP) {
+    // Memompa ayunan: duty berlawanan tanda dengan theta. Saat theta berganti tanda
+    // (kecepatan batang terbesar) cart berbalik arah, sehingga energi ayunan bertambah.
+    // Butuh tanda theta yang benar (ditentukan dari uji tanda sebelumnya).
+    if (macet) { henti("MACET"); return; }
+    int32_t dth = ct - ct0;
+    if (dth >= PUMP_HYST) tandaTh = 1;
+    else if (dth <= -PUMP_HYST) tandaTh = -1;
+    motor(tandaTh == 0 ? dutyMode : -tandaTh * dutyMode);
+    if (abs(dth) >= ampCount) { akhiriGerak("AMPLITUDO", true); return; }
+    if (msFase >= durasiMs) akhiriGerak("WAKTU_HABIS", true);
+  } else {  // STEP
+    if (macet) { henti("MACET"); return; }
     if (msFase >= durasiMs) akhiriGerak("WAKTU_HABIS", stopBrake);
   }
 }
 
 // ---------------- Perintah dari laptop ----------------
+// Baca angka-angka (dipisah spasi) sesudah nama perintah. Hasil: jumlah angka, -1 jika ada yang salah.
+int bacaAngka(const char* s, float* v, int maks) {
+  int n = 0;
+  char* akhir;
+  while (true) {
+    while (*s == ' ') s++;
+    if (!*s) return n;
+    if (n == maks) return -1;
+    v[n] = strtof(s, &akhir);
+    if (akhir == s) return -1;
+    s = akhir;
+    n++;
+  }
+}
+
+bool dutyBoleh(float d) {
+  if (!(d >= 0.04f && d <= 1.0f)) { tolak("DUTY_0.04_SAMPAI_1"); return false; }
+  if (d > dutyCap + 1e-4f) { tolak("MELEBIHI_CAP"); return false; }
+  return true;
+}
+
 void perintah(char* s) {
   if (!strcmp(s, "H")) { hbMs = millis(); return; }
   if (!strcmp(s, "STOP")) { henti("STOP_PENGGUNA"); ok("STOP"); return; }
@@ -296,6 +390,8 @@ void perintah(char* s) {
     return;
   }
   if (mode != IDLE) { tolak("SEDANG_UJI"); return; }
+  pascaMs = PASCA_MS;  // nilai bawaan; STEP dan PUMP boleh menggantinya
+  macetMs = MACET_MS;
 
   if (!strcmp(s, "GET")) {
     baca();
@@ -332,8 +428,12 @@ void perintah(char* s) {
   } else if (sscanf(s, "LIM %ld %ld", &a, &b2) == 2) {
     if (!refOK) { tolak("BELUM_REFX"); return; }
     if (a < 0 || b2 - a < 4 * DIR_COUNT) { tolak("LIM"); return; }
-    limMin = a; limMax = b2; limOK = true;
+    limMin = a; limMax = b2; limOK = true; limSementara = false;
     ok("LIM");
+  } else if (!strcmp(s, "LIMS")) {  // batas sementara: ujung A = 0, ujung B belum diketahui
+    if (!refOK) { tolak("BELUM_REFX"); return; }
+    limMin = 0; limMax = LIM_SEMENTARA; limOK = true; limSementara = true;
+    ok("LIMS");
   } else if (!strncmp(s, "CAP ", 4)) {
     char* akhir;
     float cap = strtof(s + 4, &akhir);
@@ -346,25 +446,61 @@ void perintah(char* s) {
   } else if (sscanf(s, "DIR %ld", &a) == 1 && (a == 1 || a == -1)) {
     if (!bolehMotor(false)) return;
     int32_t tepi = (limMax - limMin) / 4;  // uji arah hanya di bagian tengah rel
-    if (cx < limMin + tepi || cx > limMax - tepi) { tolak("HARUS_DI_TENGAH"); return; }
+    if (!limSementara && (cx < limMin + tepi || cx > limMax - tepi)) { tolak("HARUS_DI_TENGAH"); return; }
     arah = a; batasUji = dutyCap; ok("DIR"); mulai(DIRT);
   } else if (sscanf(s, "DZ %ld", &a) == 1 && (a == 1 || a == -1)) {
     if (!bolehMotor(true)) return;
     arah = a; batasUji = dutyCap; ok("DZ"); mulai(DZ);
-  } else if (!strncmp(s, "STEP ", 5)) {  // STEP <duty -1..1> <ms> <R=direm | L=dilepas>
+  } else if (!strncmp(s, "STEP ", 5)) {
+    // STEP <duty -1..1> <ms> <R=direm | L=dilepas> [ms rekam sesudahnya, 200-5000]
     char* sisa;
     char st = 0, lebih = 0;
+    long pasca = PASCA_MS;
     float duty = strtof(s + 5, &sisa);
-    if (sisa == s + 5 || sscanf(sisa, " %ld %c%c", &a, &st, &lebih) != 2 ||
-        !(fabsf(duty) >= 0.04f && fabsf(duty) <= 1.0f) || a < 50 || a > 1500 ||
-        (st != 'R' && st != 'L')) {
+    int n = sisa == s + 5 ? 0 : sscanf(sisa, " %ld %c %ld %c", &a, &st, &pasca, &lebih);
+    if ((n != 2 && n != 3) || !(fabsf(duty) >= 0.04f && fabsf(duty) <= 1.0f) || a < 50 ||
+        a > 1500 || (st != 'R' && st != 'L') || pasca < 200 || pasca > 5000) {
       tolak("STEP");
       return;
     }
     if (fabsf(duty) > dutyCap + 1e-4f) { tolak("MELEBIHI_CAP"); return; }
     if (!bolehMotor(true)) return;
     target = duty; arah = duty > 0 ? 1 : -1; durasiMs = a; stopBrake = (st == 'R');
+    pascaMs = pasca;
     ok("STEP"); mulai(STEP);
+  } else if (!strncmp(s, "CARI ", 5)) {
+    // CARI <arah +1/-1> <duty> <ms maks> <persen>: jalan sampai kecepatan < persen x kecepatan tertinggi
+    float v[4];
+    if (bacaAngka(s + 5, v, 4) != 4 || (v[0] != 1 && v[0] != -1) || v[2] < 500 || v[2] > 30000 ||
+        v[3] < 10 || v[3] > 90) {
+      tolak("CARI");
+      return;
+    }
+    if (!dutyBoleh(v[1]) || !bolehMotor(true)) return;
+    arah = (int)v[0]; dutyMode = v[1]; durasiMs = (uint32_t)v[2]; batasUji = v[3];
+    ok("CARI"); mulai(CARI);
+  } else if (!strncmp(s, "KE ", 3)) {
+    // KE <posisi tujuan (count)> <duty> <ms maks>
+    float v[3];
+    if (bacaAngka(s + 3, v, 3) != 3 || v[2] < 300 || v[2] > 30000) { tolak("KE"); return; }
+    if (!dutyBoleh(v[1]) || !bolehMotor(true)) return;
+    tujuan = (int32_t)lroundf(v[0]);
+    if (tujuan <= limMin || tujuan >= limMax) { tolak("TUJUAN_DI_LUAR_BATAS"); return; }
+    arah = tujuan >= cx ? 1 : -1; dutyMode = v[1]; durasiMs = (uint32_t)v[2];
+    ok("KE"); mulai(KE);
+  } else if (!strncmp(s, "PUMP ", 5)) {
+    // PUMP <duty> <amplitudo (count)> <ms maks memompa> <ms rekam ayunan bebas, cart direm>
+    float v[4];
+    if (bacaAngka(s + 5, v, 4) != 4 || v[1] < 10 || v[2] < 500 || v[2] > 30000 ||
+        v[3] < 1000 || v[3] > 60000) {
+      tolak("PUMP");
+      return;
+    }
+    if (!dutyBoleh(v[0]) || !bolehMotor(true)) return;
+    if (limSementara) { tolak("BELUM_LIM"); return; }
+    dutyMode = v[0]; ampCount = (int32_t)v[1]; durasiMs = (uint32_t)v[2]; pascaMs = (uint32_t)v[3];
+    arah = 1; macetMs = PUMP_MACET_MS;
+    ok("PUMP"); mulai(PUMP);
   } else {
     tolak("PERINTAH_SALAH");
   }

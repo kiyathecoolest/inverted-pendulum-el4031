@@ -86,10 +86,13 @@ classdef Sesi < handle
         function a = alasanValid(uji)
             % Alasan berhenti yang datanya masih layak dianalisis.
             switch uji
-                case 'ayun', a = {'SELESAI'};
+                % ayun: SELESAI = rekam manual (menu 5); sisanya = PUMP otomatis,
+                % ayunan bebas tetap direkam sesudah cart direm.
+                case 'ayun', a = {'SELESAI', 'AMPLITUDO', 'WAKTU_HABIS', 'BATAS_PREDIKSI'};
                 case 'arah', a = {'ARAH_BENAR'};
                 case 'deadzone', a = {'BERGERAK', 'TIDAK_BERGERAK'};
-                case 'step', a = {'WAKTU_HABIS', 'BATAS_PREDIKSI'};
+                case {'step', 'tanda'}, a = {'WAKTU_HABIS', 'BATAS_PREDIKSI'};
+                case 'rel', a = {'BERAT', 'MACET', 'BATAS_PREDIKSI'};
                 otherwise, a = {};
             end
         end

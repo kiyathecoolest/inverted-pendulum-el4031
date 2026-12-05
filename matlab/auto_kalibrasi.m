@@ -1,0 +1,413 @@
+function auto_kalibrasi(port, sesi)
+% AUTO_KALIBRASI  Kalibrasi otomatis: satu perintah, campur tangan manusia minimal.
+%
+%   auto_kalibrasi('COM5', '2026-12-06_alat2')
+%   auto_kalibrasi()                    % pilih port dari daftar, sesi = tanggal hari ini
+%
+% BAGIAN 1 - DAYA MOTOR MATI (manusia, sekitar 3 menit)
+%   a. M, m, L, l   : satu kali timbang/ukur (dilewati jika sudah ada di sesi ini)
+%   b. skala sudut  : putar batang SATU putaran penuh, biarkan diam sendiri, lalu putar balik.
+%                     Posisi menggantung diam menjadi acuan, jadi tidak perlu tanda.
+%   c. titik nol x  : dorong cart ke ujung A (sama seperti di lab_kendali), lalu ke tengah.
+% BAGIAN 2 - DAYA MOTOR MENYALA (otomatis, sekitar 10-15 menit)
+%   arah motor -> deadzone -> cari batas rel aman -> tanda theta -> uji step -> ayunan
+%   lalu identifikasi() dijalankan. Skala cart (m/count) dihitung dari kopling cart-batang:
+%   c = omega^2/g, sehingga tidak perlu data pulley atau penggaris.
+%
+% Satu orang TETAP harus memegang pemutus daya motor selama bagian 2.
+% Berhenti: tombol STOP / SPASI di jendela grafik, Ctrl+C, atau putus daya motor.
+% Menu lama (lab_kalibrasi) tetap bisa dipakai untuk mengulang satu uji saja.
+
+% ---------------- Nilai yang DITETAPKAN tim (bukan hasil ukur) ----------------
+C.CAP = 0.47;            % duty maksimum awal (sama dengan bawaan firmware)
+C.CAP_MAKS = 0.70;       % CAP boleh dinaikkan sampai sini, dengan persetujuan, jika cart tidak bergerak
+C.TSTOP_MS = 150;        % perkiraan waktu berhenti (bawaan firmware); identifikasi memberi saran
+C.MARGIN = 0.10;         % batas aman = 10% panjang daerah ringan dari tiap ujungnya
+C.BERAT_PERSEN = 50;     % daerah berat: kecepatan turun di bawah 50% kecepatan tertinggi
+C.TAMBAH_DUTY = 0.05;    % duty CARI/KE/PUMP = u_b terbesar + nilai ini
+C.N_DZ = 3;              % ulangan deadzone per arah
+C.LEVEL_STEP = [0.4 0.8];% duty step = u_b + level*(CAP - u_b)
+C.STEP_MS = 400;         % lama motor menyala saat uji step (dihentikan lebih awal jika dekat batas)
+C.HENTI_STEP = {'R', 'R', 'L'};  % per duty per arah: 2x direm, 1x dilepas (untuk gesekan)
+C.AMP_DEG = 12;          % amplitudo ayunan bebas
+C.N_AYUN = 3;
+C.REKAM_AYUN_S = 20;
+
+if nargin < 1, port = ''; end
+if nargin < 2 || isempty(sesi), sesi = [char(datetime('now', 'Format', 'yyyy-MM-dd')) '_auto']; end
+S = alat.Sesi(sesi);
+if isfile(S.indeks) || isfield(S.konfig, 'rad_per_count_auto')
+    fprintf(2, 'Sesi %s sudah berisi data. Untuk kalibrasi ulang, pakai nama sesi BARU.\n', sesi);
+    if ~alat.ya('Tetap lanjut di sesi ini'), return; end
+end
+a = alat.Alat(alat.pilih_port(port), 'kalibrasi');
+tutup = onCleanup(@() a.tutup());
+fprintf('Data disimpan di: %s\n', S.dir);
+
+info = a.tanya('INFO', 'I');
+S.simpanKonfig('duty_level', str2double(info{2}), 'pwm_hz', str2double(info{3}), 'sx', 1, ...
+    'kalibrasi', 'otomatis');
+a.tanya('SIGN X 1');      % +x didefinisikan sebagai arah count cart bertambah
+a.tanya('SIGN T 1');      % tanda theta ditentukan otomatis dari gerak (bagian tanda_theta)
+a.tanya('SIGN M 1');
+a.tanya(sprintf('CAP %.4f', C.CAP));
+a.tanya(sprintf('TSTOP %d', C.TSTOP_MS));
+
+disp(newline + "================ BAGIAN 1: DAYA MOTOR MATI ================");
+ukur_fisik(S);
+kpr = skala_sudut(a, S);
+nol_cart(a);
+
+disp(newline + "================ BAGIAN 2: OTOMATIS, DAYA MOTOR MENYALA ================");
+disp('Cart harus di sekitar tengah rel dan batang menggantung diam.');
+if ~alat.siap_motor(a), disp('Dibatalkan.'); return; end
+try
+    if ~arah_motor(a, S, C), return; end
+    ub = deadzone(a, S, C);
+    if isempty(ub), return; end
+    d = min(a.status().cap, max(ub) + C.TAMBAH_DUTY);
+    lim = rel_otomatis(a, S, C, d);
+    if isempty(lim), return; end
+    st = a.status();
+    u = round((max(ub) + C.LEVEL_STEP*(st.cap - max(ub)))*S.konfig.duty_level)/S.konfig.duty_level;
+    if u(2) - u(1) < 0.03
+        fprintf(2, ['CAP %.2f terlalu dekat dengan u_b %.2f: level step tidak cukup berbeda.\n' ...
+            'Naikkan C.CAP di awal file ini, lalu ulangi di sesi baru.\n'], st.cap, max(ub));
+        return
+    end
+    if ~tanda_theta(a, S, C, lim, d, u(1)), return; end
+    uji_step(a, S, C, lim, d, u);
+    ayun(a, S, C, lim, d, kpr);
+    ke(a, round(mean(lim)), d);
+catch e
+    try, a.kirim('STOP'); catch, end
+    if any(strcmp(e.identifier, {'alat:Ditolak', 'alat:TanpaJawaban', 'auto:Gagal'}))
+        fprintf(2, '\nBERHENTI: %s\n', e.message);
+        fprintf(2, 'Data yang sudah direkam tetap tersimpan. Perbaiki penyebabnya, lalu ulangi di sesi baru.\n');
+        return
+    end
+    rethrow(e);
+end
+st = a.status();
+S.simpanKonfig('cap', st.cap, 'tstop', st.tstop);
+disp(newline + "Pengambilan data selesai. Matikan daya motor.");
+clear tutup
+identifikasi(S.dir);
+end
+
+%% ======================= BAGIAN 1 (manusia, motor mati) =======================
+function ukur_fisik(S)
+k = S.konfig;
+if all(isfield(k, {'massa_cart_kg', 'massa_batang_kg', 'l_pm_m'}))
+    fprintf('Ukuran fisik sudah ada: M = %.4f kg, m = %.4f kg, l = %.4f m\n', ...
+        k.massa_cart_kg, k.massa_batang_kg, k.l_pm_m);
+    return
+end
+disp(newline + "[a] UKURAN FISIK (sekali ukur, dipakai model dua arah)");
+disp('  M = cart + semua yang ikut bergerak lurus, TANPA batang. m = batang + poros/baut yang ikut berputar.');
+disp('  l = sumbu poros ke titik seimbang batang (letakkan batang di tepi tajam sampai seimbang).');
+disp('  L = panjang batang dari sumbu poros (hanya pembanding; kosongkan jika tidak diukur).');
+while true
+    M = alat.angka('  M (kg)');
+    m = alat.angka('  m (kg)');
+    l = alat.angka('  l (m)');
+    L = alat.angka('  L (m)', NaN);
+    if any([M m l] <= 0)
+        disp('  Nilai harus positif. Ulangi.'); continue
+    end
+    if isfinite(L) && l >= L
+        disp('  l harus lebih kecil dari L. Ulangi.'); continue
+    end
+    break
+end
+S.simpanKonfig('massa_cart_kg', M, 'massa_batang_kg', m, 'l_pm_m', l);
+if isfinite(L), S.simpanKonfig('panjang_batang_m', L); end
+end
+
+function kpr = skala_sudut(a, S)
+disp(newline + "[b] SKALA SUDUT - satu putaran penuh, tanpa tanda acuan");
+disp('  Acuan = posisi menggantung diam. Gravitasi selalu mengembalikan batang ke sana.');
+disp('  Tahan cart dengan tangan selama langkah ini.');
+while true
+    c0 = tunggu_diam(a, 'batang menggantung', 3);
+    alat.tunggu('Putar batang SATU putaran penuh (arah bebas), LEPASKAN, biarkan diam sendiri, lalu Enter...');
+    c1 = tunggu_diam(a, 'batang menggantung', 3);
+    alat.tunggu('Putar batang SATU putaran BALIK ke arah sebaliknya, lepaskan, biarkan diam, lalu Enter...');
+    c2 = tunggu_diam(a, 'batang menggantung', 3);
+    k1 = abs(c1 - c0); k2 = abs(c1 - c2);
+    S.titik('putaran', {'ct_awal', 'ct_putar', 'ct_balik'}, {c0, c1, c2});
+    masalah = '';
+    if min(k1, k2) < 40
+        masalah = sprintf('perubahan count terlalu kecil (%d, %d). Cek encoder sudut', k1, k2);
+    elseif abs(k1 - k2) > 0.02*max(k1, k2)
+        masalah = sprintf('dua hasil berbeda > 2%% (%d vs %d count). Batang mungkin belum diam atau putarannya kurang/lebih', k1, k2);
+    elseif abs(c2 - c0) > 0.03*k1
+        masalah = sprintf('tidak kembali ke posisi awal (selisih %d count). Pastikan diputar balik tepat satu putaran', c2 - c0);
+    end
+    if isempty(masalah), break; end
+    fprintf(2, '  TIDAK LAYAK: %s.\n', masalah);
+    if ~alat.ya('  Ulangi langkah ini'), error('auto:Gagal', 'skala sudut belum terukur'); end
+end
+kpr = (k1 + k2)/2;
+fprintf('  %.1f count/putaran (= %.1f pulsa/putaran pada mode 4x).\n', kpr, kpr/4);
+S.simpanKonfig('rad_per_count_auto', 2*pi/kpr);
+a.tanya('ZEROT');            % posisi menggantung diam = theta 0
+end
+
+function nol_cart(a)
+disp(newline + "[c] TITIK NOL CART - sama seperti di lab_kendali");
+alat.tunggu('Dorong cart pelan ke ujung A sampai mentok, lalu Enter (posisi ini = 0)...');
+a.tanya('REFX');
+while true
+    alat.tunggu('Geser cart ke sekitar TENGAH rel, lepaskan, lalu Enter...');
+    cx = a.posisi();
+    fprintf('  posisi %d count\n', cx);
+    if cx > 100, break; end
+    fprintf(2, ['  Count hampir tidak berubah atau negatif. Arah B adalah arah count bertambah:\n' ...
+        '  jika cart sudah di tengah, ujung yang dipakai sebagai A salah (tukar label A/B), ulangi REFX.\n']);
+    alat.tunggu('Dorong cart ke ujung SEBERANGNYA sampai mentok (ujung A yang benar), lalu Enter...');
+    a.tanya('REFX');
+end
+a.tanya('LIMS');             % batas sementara: 0..jauh. Ujung B dicari otomatis.
+disp('  Label ujung tempat titik nol diambil sebagai A. Arah +x = dari A ke B.');
+end
+
+%% ======================= BAGIAN 2 (otomatis) =======================
+function ok = arah_motor(a, S, C)
+disp(newline + "[1] ARAH MOTOR");
+ok = false;
+for percobaan = 1:3
+    hasil = cell(1, 2);
+    arahList = [1 -1];
+    for j = 1:2
+        h = uji(a, sprintf('DIR %d', arahList(j)), 20);
+        S.simpanUji(h, 'arah', arahList(j));
+        hasil{j} = h.alasan;
+        if strcmp(h.alasan, 'TIDAK_BERGERAK')
+            if ~naik_cap(a, C), return; end
+            break
+        end
+        if ~any(strcmp(h.alasan, {'ARAH_BENAR', 'ARAH_SALAH'}))
+            fprintf(2, '  Uji berhenti: %s. Cari penyebabnya.\n', h.alasan);
+            return
+        end
+        pause(0.5);
+    end
+    if strcmp(hasil{end}, 'TIDAK_BERGERAK') || isempty(hasil{2}), continue; end
+    if all(strcmp(hasil, 'ARAH_BENAR'))
+        st = a.status();
+        S.simpanKonfig('sm', st.sm);
+        fprintf('  Arah motor benar di kedua arah (tanda motor %+d).\n', st.sm);
+        ok = true;
+        return
+    end
+    if ~all(strcmp(hasil, 'ARAH_SALAH'))
+        fprintf(2, '  GAGAL: kedua arah tidak konsisten. Cek IN1/IN2, driver, dan encoder cart.\n');
+        return
+    end
+    st = a.status();
+    disp('  Motor terbalik di kedua arah. Tanda motor dibalik lewat program.');
+    a.tanya(sprintf('SIGN M %d', -st.sm));
+end
+fprintf(2, '  GAGAL: arah motor belum terbukti.\n');
+end
+
+function ub = deadzone(a, S, C)
+disp(newline + "[2] DEADZONE u_b (duty saat cart mulai bergerak), di posisi sekarang");
+AMBANG = 12;                       % sama dengan identifikasi.m
+U = {[], []};
+i = 0;
+while i < C.N_DZ
+    i = i + 1;
+    for arah = [1 -1]
+        h = uji(a, sprintf('DZ %d', arah), 20);
+        S.simpanUji(h, 'deadzone', arah);
+        if strcmp(h.alasan, 'TIDAK_BERGERAK')
+            if ~naik_cap(a, C), ub = []; return; end
+            i = i - 1;
+            break
+        end
+        if h.stop || ~strcmp(h.alasan, 'BERGERAK')
+            fprintf(2, '  Dihentikan: %s\n', h.alasan); ub = []; return
+        end
+        D = h.data(h.data(:, 3) == 1, :);
+        k = find(arah*(D(:, 4) - D(1, 4)) >= AMBANG, 1);
+        U{(arah < 0) + 1}(end+1) = abs(D(max(k - 1, 1), 6));
+        pause(0.8);
+    end
+end
+ub = [max(U{1}), max(U{2})];
+fprintf('  u_b arah +: %s | arah -: %s\n', mat2str(U{1}, 3), mat2str(U{2}, 3));
+end
+
+function lim = rel_otomatis(a, S, C, d)
+disp(newline + "[3] BATAS REL AMAN - cart berjalan pelan ke A, ke B, lalu ke A lagi");
+fprintf('  duty %.3f, berhenti saat kecepatan < %d%% kecepatan tertinggi atau macet\n', d, C.BERAT_PERSEN);
+lim = [];
+urut = [-1 1 -1];
+batas = zeros(1, 3);
+for i = 1:3
+    h = uji(a, sprintf('CARI %d %.4f 20000 %d', urut(i), d, C.BERAT_PERSEN), 30);
+    S.simpanUji(h, 'rel', urut(i), d);
+    if h.stop || ~any(strcmp(h.alasan, alat.Sesi.alasanValid('rel')))
+        if strcmp(h.alasan, 'MACET') || strcmp(h.alasan, 'TIDAK_BERGERAK')
+            fprintf(2, '  Cart tidak bisa bergerak. Jika terjepit di ujung: MATIKAN daya, lepaskan dengan tangan.\n');
+        end
+        error('auto:Gagal', 'pencarian rel berhenti: %s', h.alasan);
+    end
+    g = h.data(h.data(:, 3) == 1, 4);
+    batas(i) = g(end);              % posisi saat motor dihentikan = awal daerah berat
+    fprintf('  %s: berhenti (%s) di %d count\n', nama_ujung(urut(i)), h.alasan, batas(i));
+    pause(0.5);
+end
+A = max(batas([1 3])); B = batas(2);
+panjang = B - A;
+fprintf('  Pengulangan ujung A: %d dan %d count (selisih %d). Selisih besar = slip/count hilang.\n', ...
+    batas(1), batas(3), batas(3) - batas(1));
+lim = round([A + C.MARGIN*panjang, B - C.MARGIN*panjang]);
+if lim(2) - lim(1) < 200
+    error('auto:Gagal', 'daerah aman terlalu pendek (%d count)', lim(2) - lim(1));
+end
+a.tanya(sprintf('LIM %d %d', lim(1), lim(2)));
+S.titik('rel', {'nama', 'cx'}, {'berat_A', batas(1); 'berat_B', batas(2); 'berat_A_ulang', batas(3); ...
+    'aman_A', lim(1); 'aman_B', lim(2)});
+S.simpanKonfig('lim', lim);
+fprintf('  Batas aman: %d .. %d count (margin %.0f%% dari daerah ringan di tiap sisi)\n', lim, 100*C.MARGIN);
+end
+
+function ok = tanda_theta(a, S, ~, lim, d, u)
+% Cart dipercepat ke +x: batang yang menggantung harus tertinggal ke -x, jadi theta awalnya negatif.
+disp(newline + "[4] TANDA THETA dari gerak cart");
+ok = false;
+hasil = zeros(1, 2);
+arahList = [1 -1];
+for j = 1:2
+    arah = arahList(j);
+    ke(a, round(mean(lim) - arah*0.2*diff(lim)), d);
+    tunggu_diam(a, 'batang');
+    h = uji(a, sprintf('STEP %.4f 150 R 1500', arah*u), 10);
+    S.simpanUji(h, 'tanda', arah, u, 'R');
+    if h.stop || ~any(strcmp(h.alasan, alat.Sesi.alasanValid('tanda')))
+        error('auto:Gagal', 'uji tanda berhenti: %s', h.alasan);
+    end
+    ct = h.data(:, 5);
+    pra = h.data(:, 3) == 0;
+    dct = ct(~pra) - mean(ct(pra));
+    k = find(abs(dct) >= max(3, 0.2*max(abs(dct))), 1);
+    if isempty(k), error('auto:Gagal', 'batang tidak bereaksi pada uji tanda. Cek encoder sudut.'); end
+    hasil(j) = sign(dct(k));
+    fprintf('  dorong %+d: theta awalnya %+d\n', arah, hasil(j));
+end
+st = a.status();
+if isequal(hasil, -arahList)
+    sT = st.st;
+elseif isequal(hasil, arahList)
+    sT = -st.st;
+    a.tanya(sprintf('SIGN T %d', sT));
+    disp('  Tanda theta dibalik lewat program.');
+else
+    fprintf(2, '  GAGAL: hasil dua arah tidak konsisten. Cek encoder sudut dan batang (longgar?).\n');
+    return
+end
+S.simpanKonfig('st', sT);
+fprintf('  Tanda theta %+d: mendorong ujung bawah batang ke +x menaikkan theta.\n', sT);
+ok = true;
+end
+
+function uji_step(a, S, C, lim, d, u)
+disp(newline + "[5] UJI STEP MOTOR");
+fprintf('  duty %s, %d ms, per duty per arah: %s\n', mat2str(u, 3), C.STEP_MS, strjoin(C.HENTI_STEP, ' '));
+rentang = diff(lim);
+for duty = u
+    for henti = C.HENTI_STEP
+        for arah = [1 -1]
+            if arah > 0, mulai = lim(1) + 0.1*rentang; else, mulai = lim(2) - 0.1*rentang; end
+            ke(a, round(mulai), d);
+            tunggu_diam(a, 'batang');
+            h = uji(a, sprintf('STEP %.4f %d %s', arah*duty, C.STEP_MS, henti{1}), 10);
+            S.simpanUji(h, 'step', arah, duty, henti{1});
+            if h.stop || h.lewat || ~any(strcmp(h.alasan, alat.Sesi.alasanValid('step')))
+                error('auto:Gagal', 'uji step berhenti: %s', h.alasan);
+            end
+        end
+    end
+end
+end
+
+function ayun(a, S, C, lim, d, kpr)
+disp(newline + "[6] AYUNAN BEBAS - cart memompa ayunan, lalu direm selama perekaman");
+amp = round(C.AMP_DEG/360*kpr);
+cap = a.status().cap;
+for i = 1:C.N_AYUN
+    ke(a, round(mean(lim)), d);
+    tunggu_diam(a, 'batang');
+    h = uji(a, sprintf('PUMP %.4f %d 15000 %d', d, amp, round(1e3*C.REKAM_AYUN_S)), 25 + C.REKAM_AYUN_S);
+    S.simpanUji(h, 'ayun');
+    switch h.alasan
+        case 'AMPLITUDO'
+        case 'WAKTU_HABIS'
+            fprintf(2, '  Amplitudo %d derajat tidak tercapai dalam 15 s.\n', C.AMP_DEG);
+            d = min(cap, d + 0.05);
+            fprintf('  Duty pompa dinaikkan ke %.3f untuk ulangan berikutnya.\n', d);
+        case 'BATAS_PREDIKSI'
+            fprintf(2, '  Cart mencapai batas saat memompa; amplitudo mungkin lebih kecil dari target.\n');
+        otherwise
+            error('auto:Gagal', 'uji ayun berhenti: %s', h.alasan);
+    end
+end
+end
+
+%% ======================= ALAT BANTU =======================
+function h = uji(a, perintah, batasS)
+h = a.uji(perintah, batasS, true, alat.panel_kalibrasi());
+end
+
+function ke(a, tujuan, d)
+[cx, ~] = a.posisi();
+if abs(cx - tujuan) < 15, return; end
+h = uji(a, sprintf('KE %d %.4f 15000', tujuan, d), 25);
+if h.stop || ~any(strcmp(h.alasan, {'SAMPAI', 'BATAS_PREDIKSI'}))
+    error('auto:Gagal', 'pindah ke %d count berhenti: %s', tujuan, h.alasan);
+end
+end
+
+function ct = tunggu_diam(a, apa, kolom)
+% Tunggu sampai count tidak berubah lebih dari 1 count selama 1,5 s.
+% kolom: [2 3] = cart dan sudut (bawaan), 3 = sudut saja (cart sedang ditahan tangan).
+if nargin < 3, kolom = [2 3]; end
+t0 = tic; riwayat = []; ditulis = false;
+while true
+    [cx, ct] = a.posisi();
+    riwayat(end+1, :) = [toc(t0), cx, ct]; %#ok<AGROW>
+    riwayat = riwayat(riwayat(:, 1) >= riwayat(end, 1) - 1.5, :);
+    if riwayat(end, 1) - riwayat(1, 1) >= 1.4 && all(max(riwayat(:, kolom), [], 1) - min(riwayat(:, kolom), [], 1) <= 1)
+        return
+    end
+    if ~ditulis && toc(t0) > 3
+        fprintf('  menunggu %s diam...\n', apa); ditulis = true;
+    end
+    if toc(t0) > 180
+        error('auto:Gagal', '%s tidak diam setelah 3 menit (cek getaran atau encoder)', apa);
+    end
+    pause(0.1);
+end
+end
+
+function ok = naik_cap(a, C)
+st = a.status();
+baru = min(C.CAP_MAKS, st.cap + 0.10);
+ok = false;
+if baru <= st.cap + 1e-6
+    fprintf(2, '  Cart tidak bergerak sampai CAP maksimum %.2f. Cek daya, jumper ENA, kabel, dan mekanik.\n', st.cap);
+    return
+end
+fprintf(2, '  Cart tidak bergerak sampai CAP %.2f.\n', st.cap);
+disp('  Cek dulu: daya motor menyala? Cart terlihat bergerak tetapi tidak terbaca? (jika ya, JANGAN lanjut)');
+if ~alat.ya(sprintf('  Naikkan CAP ke %.2f', baru)), return; end
+a.tanya(sprintf('CAP %.4f', baru));
+ok = true;
+end
+
+function n = nama_ujung(arah)
+if arah < 0, n = 'ke A'; else, n = 'ke B'; end
+end
