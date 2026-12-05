@@ -16,7 +16,7 @@
 //   D,seq,t_us,fase,cx,ct,duty,ilegal     data uji
 //   E,alasan,n,lewat_batas,drop           akhir uji
 //   P,cx,ct,ilegalX,ilegalT               jawaban GET
-//   I,level,hz                            jawaban INFO (resolusi dan frekuensi PWM)
+//   I,level,hz,versi                      jawaban INFO (resolusi, frekuensi PWM, versi protokol)
 //   S,boot,ref,lim,dir,min,max,cap,tstop,sx,st,sm   jawaban STAT
 //   O,... berhasil   R,... ditolak
 //
@@ -47,6 +47,7 @@ constexpr uint32_t TS_US = 2000;             // sampling 500 Hz
 constexpr uint32_t PWM_HZ = 1000;
 constexpr uint8_t PWM_BITS = 8;
 constexpr int DUTY_LEVEL = 1 << PWM_BITS;    // jumlah tingkat duty
+constexpr int VERSI = 4;                     // naikkan jika perintah berubah; auto_kalibrasi.m memeriksanya
 
 constexpr uint32_t HEARTBEAT_MS = 500;       // laptop diam selama ini -> motor berhenti (MATLAB bisa tertahan ~200 ms)
 constexpr uint32_t TELAT_US = 20000;         // loop terlambat selama ini -> motor berhenti
@@ -413,7 +414,7 @@ void perintah(char* s) {
 
   if (!strcmp(s, "INFO")) {
     char b[48];
-    snprintf(b, sizeof(b), "I,%d,%lu", DUTY_LEVEL, (unsigned long)PWM_HZ);
+    snprintf(b, sizeof(b), "I,%d,%lu,%d", DUTY_LEVEL, (unsigned long)PWM_HZ, VERSI);
     kirim(b, true);
     return;
   }

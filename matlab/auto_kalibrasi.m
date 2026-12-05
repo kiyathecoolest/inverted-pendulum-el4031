@@ -59,6 +59,14 @@ for coba = 1:4
         pause(1);
     end
 end
+VERSI_FIRMWARE = 4;       % sama dengan VERSI di firmware/kalibrasi/kalibrasi.ino
+if numel(info) < 4 || str2double(info{4}) ~= VERSI_FIRMWARE
+    if numel(info) < 4, ada = 'lama (tanpa nomor versi)'; else, ada = ['versi ' info{4}]; end
+    fprintf(2, ['Firmware kalibrasi di ESP32 %s, program ini butuh versi %d.\n' ...
+        'Upload ulang firmware/kalibrasi/kalibrasi.ino dari repo yang sudah di-pull, lalu jalankan lagi.\n'], ...
+        ada, VERSI_FIRMWARE);
+    return
+end
 S.simpanKonfig('duty_level', str2double(info{2}), 'pwm_hz', str2double(info{3}), 'sx', 1, ...
     'kalibrasi', 'otomatis');
 a.tanya('SIGN X 1');      % +x didefinisikan sebagai arah count cart bertambah
@@ -98,7 +106,11 @@ try
 catch e
     try, a.kirim('STOP'); catch, end
     if any(strcmp(e.identifier, {'alat:Ditolak', 'alat:TanpaJawaban', 'auto:Gagal'}))
-        fprintf(2, '\nBERHENTI: %s\n', e.message);
+        if strcmp(e.identifier, 'alat:Ditolak')
+            fprintf(2, '\nBERHENTI: ESP32 menolak perintah (%s).\n', e.message);
+        else
+            fprintf(2, '\nBERHENTI: %s\n', e.message);
+        end
         fprintf(2, 'Data yang sudah direkam tetap tersimpan. Perbaiki penyebabnya, lalu ulangi di sesi baru.\n');
         return
     end
