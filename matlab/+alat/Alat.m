@@ -167,13 +167,16 @@ classdef Alat < handle
             %     saatData (fungsi untuk blok baris baru, opsional), teks (fungsi status)
             if ~isfield(o, 'saatData'), o.saatData = []; end
             if ~isfield(o, 'teks'), o.teks = []; end
-            if motor, obj.kirim('H'); end
             rusak0 = obj.rusak;
             obj.mintaStop = false;
             obj.mintaTanda = 0;
             obj.bolehTanda = o.tanda;
             G = obj.bukaGrafik(o, perintah);
 
+            % Heartbeat HARUS dikirim tepat sebelum perintah: membuka grafik bisa
+            % makan > 300 ms, dan firmware menolak perintah motor (TANPA_HEARTBEAT)
+            % jika H terakhir lebih tua dari 300 ms.
+            if motor, obj.kirim('H'); end
             obj.tanya(perintah);
             obj.ujiAktif = true;
             bersih = onCleanup(@() obj.akhiriPaksa(G));  % Ctrl+C / error -> STOP
