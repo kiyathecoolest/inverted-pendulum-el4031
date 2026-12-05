@@ -2,7 +2,7 @@
 // KALIBRASI PENDULUM - ESP32 + L298N + 2 encoder quadrature
 //
 // Program ini hanya menjalankan uji dan mengirim DATA MENTAH (count, duty, waktu).
-// Semua perhitungan parameter dilakukan di MATLAB. Jalankan lewat tools/lab.py,
+// Semua perhitungan parameter dilakukan di MATLAB. Jalankan lewat matlab/lab_kalibrasi.m,
 // bukan Serial Monitor: uji motor butuh detak (heartbeat) dari laptop.
 //
 // KONVENSI

@@ -9,7 +9,7 @@ o.kolom = {'seq', 't_us', 'mode', 'ctrl', 'cx', 'ct', 'x', 'theta', 'vf', 'wf', 
 o.nKolom = numel(o.kolom);
 o.laju = 100;
 o.tanda = true;
-o.nama_mode = {'IDLE', 'OPEN', 'KERING', 'ANGKAT', 'SWING', 'BALANCE', 'DIR', 'PASCA', 'LEPAS'};
+o.nama_mode = {'IDLE', 'OPEN', 'KERING', 'ANGKAT', 'SWING', 'BALANCE', 'DIR', 'PASCA', 'LEPAS', 'TUNGGU', 'HOME'};
 biru = [0 0.447 0.741]; merah = [0.85 0.325 0.098]; hijau = [0.466 0.674 0.188];
 ungu = [0.494 0.184 0.556];
 d = 180/pi;

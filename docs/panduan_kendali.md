@@ -93,7 +93,7 @@ lab_kendali('COM5', '2026-12-05_alat1');
 
 Setiap uji membuka jendela grafik real-time: posisi cart (dan estimasi), sudut θ (garis ±180° = tegak), kecepatan cart dan sudut (dan estimasi), duty, serta energi swing-up. Baris status menampilkan mode firmware (ANGKAT, LEPAS, SWING, BALANCE, PASCA). Tombol **STOP** / **SPASI** = berhenti, **G** = tandai gangguan; jendela grafik harus aktif. Semua sampel disimpan ke CSV, walaupun grafik hanya menampilkan 10 detik terakhir.
 
-Titik nol dan pengecekan **hilang setiap ESP32 reset**. Jika itu terjadi, ulangi menu 1 dan 2, lalu atur lagi CAP dan AMP. Karena REFX menjadi dasar semua batas, dorong cart ke ujung A dengan cara yang **sama seperti saat kalibrasi**.
+Titik nol dan pengecekan **hilang setiap ESP32 reset**. Jika itu terjadi, ulangi menu 1 dan 2, lalu atur lagi CAP, AMP, dan rel aman. Karena REFX menjadi dasar semua batas, dorong cart ke ujung A dengan cara yang **sama seperti saat kalibrasi**.
 
 | Langkah | Menu | Daya motor | Lanjut jika |
 |---|---|---|---|
@@ -105,6 +105,8 @@ Titik nol dan pengecekan **hilang setiap ESP32 reset**. Jika itu terjadi, ulangi
 | 6. Balancing + gangguan | 5 | Menyala | Pulih dari gangguan kecil |
 | 7. Swing-up dengan AMP kecil | 6 | Menyala | Arah dan rentang gerak cart sesuai |
 | 8. Swing-up + balancing | 6 | Menyala | C1 dan C2 berhasil dalam uji berulang |
+| 9. Home | 9 | Menyala | Cart sampai di tengah dan batang diam di θ ≈ 0 |
+| 10. Otomatis (opsional) | 8 | Menyala | Langkah 5–8 sudah berhasil untuk controller itu |
 
 Matikan daya motor setiap kali akan menyentuh cart atau mengatur posisi. Pengecualiannya hanya mengangkat **ujung batang** untuk balancing di langkah 5–6. Tangan tetap harus jauh dari jalur cart.
 
@@ -136,13 +138,38 @@ Untuk membandingkan C1 dan C2, gunakan CAP, posisi awal, gangguan, durasi, dan j
 3. Naikkan AMP sedikit demi sedikit, dan cek log setiap kali. Rancangan simulasi memakai **AMP 100%** dan **CAP sebesar duty teruji**.
 4. **Area putaran batang harus kosong.** Batang bisa berputar penuh.
 
+
+### Otomatis (menu 8)
+Satu menu untuk menegakkan batang. Setelah Enter, firmware menjalankan **home** dulu (lihat di bawah). Setelah itu motor **mati** dan firmware menunggu keadaan batang jelas (mode 9), lalu memilih sendiri:
+
+| Keadaan batang | Dibaca dari | Yang dijalankan |
+|---|---|---|
+| Menggantung diam selama 0,3 s, cart dekat tengah | $\lvert\theta\rvert < 3°$, $\lvert\dot\theta\rvert < 0{,}3$ rad/s, $\lvert x\rvert < 0{,}2X$ | Swing-up, lalu balancing saat syarat tangkap terpenuhi |
+| Diangkat ke dekat tegak | $\lvert\phi\rvert < 30°$ (kembali menunggu jika $\lvert\phi\rvert > 45°$) | Tunggu dilepas, lalu balancing (sama dengan menu 5). Jika batang diturunkan lagi, swing-up **tidak** dimulai sendiri karena tangan mungkin masih dekat |
+| Jatuh saat balancing | $\lvert\phi\rvert > 25°$ | Swing-up lagi, maksimal 3 kali |
+
+Perpindahan swing-up → balancing memakai syarat tangkap yang sama dengan simulasi: $\lvert\phi\rvert$ di bawah sudut tangkap, mode jatuh $\phi + \dot\theta/\omega$ masih bisa dikejar dengan kecepatan cart saat itu, dan $\lvert x\rvert < 0{,}9X$. Jika swing-up dikunci, hanya jalur angkat manual yang bisa dipakai dan jatuh berarti berhenti. Jika keadaan tidak jelas selama 30 s, uji berhenti dengan `BATANG_TIDAK_SIAP`. Untuk data perbandingan C1 dan C2, tetap pakai menu 5 dan 6 supaya kondisi awalnya sama.
+
+Setelah uji berhenti, MATLAB menawarkan **home lalu ulangi**. Jika cart sudah melewati batas rel (`lewat_batas = 1`), yang ditawarkan hanya home, tanpa ulang, karena penyebabnya harus dicek dulu. Jika uji dihentikan pengguna atau karena gangguan alat (heartbeat, encoder ilegal, arah salah), tidak ada tawaran.
+
+### Home (menu 9, juga otomatis di awal menu 8)
+1. Cart digerakkan pelan ke tengah: kecepatan $-2x$ (1/s), maksimal 0,04 m/s, dengan kompensasi deadzone yang sama dengan controller. Angka ini pilihan desain supaya batang tidak banyak berayun, bukan hasil ukur.
+2. Home boleh dimulai dari **luar** batas rel, misalnya setelah berhenti di ujung. Selama di luar batas, cart hanya boleh bergerak ke tengah; jika bergerak menjauh, uji berhenti dengan `ARAH_SALAH`. Pengaman macet, heartbeat, encoder ilegal, dan prediksi batas tetap aktif.
+3. Setelah $\lvert x\rvert < 3$ mm dan cart diam, motor mati. Firmware menunggu batang diam menggantung: $\lvert\theta\rvert < 3°$ dan $\lvert\dot\theta\rvert < 0{,}3$ rad/s selama 0,3 s. Hasilnya `HOME_SELESAI`.
+4. Jika cart tidak sampai dalam 20 s: `HOME_TIDAK_SAMPAI`. Jika batang tidak diam dalam 30 s: `BATANG_BELUM_DIAM`. Jika batang terlihat diam tetapi $\theta$ tidak mendekati 0, titik nol sudut bergeser: ulangi menu 1. Home **memeriksa** titik nol, tidak mengubahnya.
+
+Home memakai arah motor, jadi menu 1 dan 2 tetap wajib setiap ESP32 reset.
+
+### Rel aman (menu 7)
+Setengah rel aman adalah jarak terjauh cart dari tengah. Nilai awalnya dari kalibrasi dan hanya bisa **dipersempit** (minimal 10 mm). Semua pengaman batas rel, syarat tangkap, dan syarat "cart di tengah" memakai nilai ini. Nilai ini hilang saat ESP32 reset. Swing-up dirancang untuk rel hasil kalibrasi, jadi rel yang lebih sempit bisa membuatnya berhenti karena `BATAS_PREDIKSI`. Untuk rancangan yang sesuai dengan rel sempit, jalankan `simulasi_swingup(sumber, X)` dengan X dalam meter, lalu ekspor ulang. Firmware kemudian memakai X itu sebagai batas.
+
 ## 4. Data
 
 Semua percobaan masuk ke `data/<sesi>/kendali/indeks.csv`, **termasuk yang gagal**. `SELESAI` berarti uji berjalan sampai waktunya habis, **bukan selalu berhasil**. Untuk balancing, `balance_di_akhir` harus 1. Untuk swing-up, cek juga `lama_balance_s` dan grafik θ. Tetapkan kriteria berhasil **sebelum** mengambil data, misalnya lama balancing minimum, lalu pakai untuk C1 dan C2.
 
 | Kolom log | Arti |
 |---|---|
-| `mode` | 1 open-loop, 2 kering, 3 angkat, 4 swing-up, 5 balancing, 6 uji arah, 7 setelah berhenti, 8 menunggu dilepas |
+| `mode` | 1 open-loop, 2 kering, 3 angkat, 4 swing-up, 5 balancing, 6 uji arah, 7 setelah berhenti, 8 menunggu dilepas, 9 otomatis menunggu, 10 home |
 | `ctrl` | 0 tanpa controller, 1 = C1, 2 = C2 |
 | `x`, `theta` | Posisi dari tengah (m) dan sudut (rad, tidak di-*wrap*) |
 | `vf`, `wf` | Kecepatan dari EMA (m/s, rad/s) |

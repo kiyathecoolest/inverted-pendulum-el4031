@@ -42,6 +42,7 @@ struct Kendali {
   float phi, energi;         // energi: -2 diam di bawah, 0 diam di atas
   float um, umEff;           // input model sebelum dan sesudah pembatasan duty
   float duty;                // duty timer -1..1 (sudah dibulatkan dan dibatasi)
+  float xSetengah = par::X_SETENGAH;  // setengah rel aman (bisa dipersempit lewat REL)
   float xLalu, thetaLalu;
 
   void mulai(float x0, float theta0) {
@@ -76,7 +77,7 @@ struct Kendali {
     float kap = par::C_KOPLING / (par::OMEGA * (1 + par::OMEGA * par::TAU));
     float xi = phi + wf / par::OMEGA;  // mode yang membuat batang jatuh
     return fabsf(phi) < batasSudut && fabsf(xi - kap * vf) < 0.7f * kap * par::V_MAKS &&
-           fabsf(x) < 0.9f * par::X_SETENGAH;
+           fabsf(x) < 0.9f * xSetengah;
   }
 
   // Langkah 2a: balancing. jenis 1 = C1 (EMA), 2 = C2 (observer).
@@ -121,6 +122,14 @@ struct Kendali {
     const float st = sinf(theta), ct = cosf(theta);
     const float R = par::MU * (st * wf * wf + ct * (par::B_THETA * wf + par::OMEGA * par::OMEGA * st));
     um = (par::TAU * (1 - par::MU * par::C_KOPLING * ct * ct) * a + vf - par::TAU * R) / par::K_MOTOR;
+    terapkan(vf, dutyCap);
+  }
+
+  // Home: gerakkan cart pelan ke x = 0. Bukan bagian dari controller yang dibandingkan,
+  // jadi tidak ada padanannya di simulasi. vMaks dan kp adalah pilihan desain.
+  void pindah(float vMaks, float kp, float dutyCap) {
+    const float vRef = jepit(-kp * x, -vMaks, vMaks);
+    um = (vRef + (vRef - vf)) / par::K_MOTOR;  // umpan maju + koreksi kecepatan
     terapkan(vf, dutyCap);
   }
 

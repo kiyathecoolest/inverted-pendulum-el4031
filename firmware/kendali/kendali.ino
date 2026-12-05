@@ -1,7 +1,7 @@
 // ============================================================================
 // KENDALI PENDULUM - open-loop, balancing (C1/C2), swing-up + balancing
 //
-// Jalankan lewat tools/kendali.py. Motor TERKUNCI sampai:
+// Jalankan lewat matlab/lab_kendali.m. Motor TERKUNCI sampai:
 //   1. parameter.h diisi oleh ekspor_parameter.m,
 //   2. REFX, ZEROT, cek tanda theta (CEKT), dan uji arah motor (DIR) lulus.
 //      Keempatnya wajib diulang setiap ESP32 reset.
@@ -11,12 +11,22 @@
 // Setiap baris serial: "isi*HH" (HH = XOR isi).
 //   D,seq,t_us,mode,ctrl,cx,ct,x,theta,vf,wf,xh0,xh1,xh2,xh3,energi,um,um_eff,duty,dt_us,ilegal,tanda
 //   E,alasan,n,lewat_batas,drop    P,cx,ct,ilegalX,ilegalT    O,.. / R,..
-//   S,boot,ref,lim,dir,min,max,cap,tstop,sx,st,sm,nol_t,cek_t,terisi,bal1,bal2,swing,amp,id
+//   S,boot,ref,lim,dir,min,max,cap,tstop,sx,st,sm,nol_t,cek_t,terisi,bal1,bal2,swing,amp,id,rel_m
+//
+// AUTO c d: motor mati sampai keadaan batang jelas, lalu memilih sendiri:
+//   batang menggantung diam 0,3 s         -> swing-up, tangkap, balancing
+//   batang diangkat ke dekat tegak (<30 deg) -> tunggu dilepas, balancing
+//     (jika lalu diturunkan lagi, swing-up tidak dimulai sendiri: angkat lagi atau STOP)
+//   jatuh saat balancing                  -> swing-up lagi (maks 3x, jika swing-up diizinkan)
+// REL m: persempit setengah rel aman dari tengah (m), tidak bisa lebih lebar dari hasil ukur.
+// HOME: cart pelan ke tengah (boleh mulai dari luar batas), motor mati, lalu tunggu batang
+//   diam menggantung di theta = 0. Berakhir dengan E,HOME_SELESAI.
 // ============================================================================
 #include <Arduino.h>
 
 // Harus di atas fungsi pertama: Arduino IDE menyisipkan prototipe fungsi di sana.
-enum Mode { IDLE = 0, OPEN = 1, KERING = 2, ANGKAT = 3, SWING = 4, BALANCE = 5, DIRT = 6, PASCA = 7, LEPAS = 8 };
+enum Mode { IDLE = 0, OPEN = 1, KERING = 2, ANGKAT = 3, SWING = 4, BALANCE = 5, DIRT = 6, PASCA = 7, LEPAS = 8,
+            TUNGGU = 9, HOMING = 10 };
 
 #include "inti.h"
 
@@ -53,6 +63,16 @@ constexpr uint32_t ANGKAT_MS = 300;
 constexpr float LEPAS_RAD = 0.8f * DEG_TO_RAD;    // perubahan sudut setelah dilepas
 constexpr float LEPAS_W = 0.08f;                  // rad/s, menjauhi posisi tegak
 constexpr float LEPAS_MAKS = 6.0f * DEG_TO_RAD;   // lebih dari ini: angkat ulang
+// Mode AUTO: di bawah TEGAK_RAD dianggap sedang diangkat ke tegak, di atas TURUN_RAD
+// dianggap diturunkan lagi (histeresis supaya tidak bolak-balik).
+constexpr float TEGAK_RAD = 30.0f * DEG_TO_RAD;
+constexpr float TURUN_RAD = 45.0f * DEG_TO_RAD;
+constexpr float REL_MIN = 0.010f;                 // m, setengah rel paling sempit lewat REL
+// HOME (pilihan desain, bukan hasil ukur): pelan supaya batang tidak banyak berayun.
+constexpr float V_HOME = 0.04f;                   // m/s, kecepatan maksimum
+constexpr float HOME_KP = 2.0f;                   // 1/s, kecepatan = -HOME_KP * x
+constexpr float HOME_TOL = 0.003f;                // m, dianggap sudah di tengah
+constexpr uint32_t HOME_GERAK_MS = 20000, HOME_DIAM_MS = 30000;
 constexpr uint32_t REM_MS = 300, PASCA_MS = 800;
 constexpr int DIR_COUNT = 40;
 constexpr float DIR_RAMP = 0.20f;                 // kenaikan duty per detik
@@ -88,7 +108,12 @@ float phiTahan = 0;             // sudut saat batang masih dipegang
 Mode mode = IDLE;
 int ctrl = 1;
 bool refOK = false, nolT = false, cekT = false, dirPlus = false, dirMinus = false;
-bool swingAktif = false;        // uji ini dimulai dari swing-up
+bool swingAktif = false;        // jatuh saat balancing -> swing-up lagi
+bool autoAktif = false;         // uji ini dimulai dengan AUTO
+bool pernahDiangkat = false;    // AUTO: setelah batang pernah diangkat, swing-up tidak dimulai sendiri
+bool homeDiam = false, homeBeres = false;  // HOME: sudah di tengah / batang sudah diam
+// Batas rel yang dipakai (count). Awalnya hasil ukur, bisa dipersempit lewat REL.
+long limMin = par::LIM_MIN, limMax = par::LIM_MAX;
 int32_t nolX = 0, nolTheta = 0;
 float dutyCap = 0.47f;          // batas awal, dinaikkan bertahap (maks DUTY_TERUJI)
 int ampPersen = 50;             // skala gerak swing-up, dinaikkan bertahap
@@ -183,6 +208,7 @@ void mulai(Mode m) {
   sub = gagal = 0;
   lewat = false;
   swingAktif = (m == SWING);
+  autoAktif = pernahDiangkat = homeDiam = homeBeres = false;
   alasan = "SELESAI";
   x0 = cxAcuan = cx;
   il0 = ilX + ilT;
@@ -228,7 +254,7 @@ bool siapMotor(bool perluArah) {
   if (!siapUmum()) return false;
   if (perluArah && !(dirPlus && dirMinus)) { tolak("ARAH_BELUM_TERBUKTI"); return false; }
   if (millis() - hbMs > HEARTBEAT_MS) { tolak("TANPA_HEARTBEAT"); return false; }
-  if (cx <= par::LIM_MIN || cx >= par::LIM_MAX) { tolak("DI_LUAR_BATAS"); return false; }
+  if (cx <= limMin || cx >= limMax) { tolak("DI_LUAR_BATAS"); return false; }
   return true;
 }
 
@@ -239,24 +265,38 @@ void pengaman() {
     if (ms - tMulaiMs >= durasiMs) selesai();
     return;
   }
-  if (cx < par::LIM_MIN || cx > par::LIM_MAX) lewat = true;
+  if (mode != HOMING && (cx < limMin || cx > limMax)) lewat = true;  // HOME boleh mulai dari luar
   if (mode == PASCA) {
     if (ms - tPascaMs >= REM_MS) motorLepas();
     if (ms - tPascaMs >= PASCA_MS) selesai();
     return;
   }
-  // Mode ANGKAT, LEPAS, SWING, BALANCE, dan DIRT
+  // Mode TUNGGU, ANGKAT, LEPAS, SWING, BALANCE, HOMING, dan DIRT
   if (ms - hbMs > HEARTBEAT_MS) { henti("HEARTBEAT_PUTUS"); return; }
   if (lewat) { henti("BATAS_TERLEWATI"); return; }
   if (ilX + ilT - il0 > ILEGAL_MAKS) { henti("ENCODER_ILEGAL"); return; }
-  if (mode == ANGKAT || mode == LEPAS) {
-    if (ms - tMulaiMs >= 30000) henti("TIDAK_DIANGKAT");
+  if (mode == HOMING) {
+    // Di luar batas rel, cart hanya boleh bergerak ke tengah.
+    long tengah = (limMin + limMax) / 2;
+    bool luar = cx < limMin || cx > limMax;
+    if (luar && (long)(cx - tengah) * v20 > 0 && labs(v20) >= MACET_COUNT) {
+      henti("ARAH_SALAH");
+      return;
+    }
+    if (homeDiam) {  // motor mati, menunggu batang diam
+      if (ms - tMulaiMs >= HOME_DIAM_MS) henti("BATANG_BELUM_DIAM");
+      return;
+    }
+    if (ms - tMulaiMs >= HOME_GERAK_MS) { henti("HOME_TIDAK_SAMPAI"); return; }
+  }
+  if (mode == TUNGGU || mode == ANGKAT || mode == LEPAS) {  // motor mati
+    if (ms - tMulaiMs >= 30000) henti(mode == TUNGGU ? "BATANG_TIDAK_SIAP" : "TIDAK_DIANGKAT");
     return;
   }
 
   int32_t maju = (int32_t)((int64_t)v20 * (int32_t)par::TSTOP_MS * 1000 /
                            (int32_t)(NV * CEPAT_US));
-  if ((maju > 0 && cx + maju >= par::LIM_MAX) || (maju < 0 && cx + maju <= par::LIM_MIN)) {
+  if ((maju > 0 && cx + maju >= limMax) || (maju < 0 && cx + maju <= limMin)) {
     henti("BATAS_PREDIKSI");
     return;
   }
@@ -305,9 +345,38 @@ void kendali(uint32_t now) {
 
   if (mode != DIRT) kd.ukur(posisiX(), sudut());
 
-  if (mode == ANGKAT) {
+  if (mode == HOMING) {
+    if (!homeDiam) {
+      if (fabsf(kd.x) < HOME_TOL && fabsf(kd.vf) < 0.01f) {  // sampai di tengah: motor mati
+        homeDiam = true;
+        motorLepas();
+        tMulaiMs = tAngkatMs = ms;
+      }
+    } else {  // batang harus diam di theta = 0 (menggantung) selama 0,3 s
+      bool diam = fabsf(inti::bungkus(kd.theta)) < ANGKAT_RAD && fabsf(kd.wf) < ANGKAT_W;
+      if (!diam) tAngkatMs = ms;
+      if (ms - tAngkatMs >= ANGKAT_MS) homeBeres = true;
+    }
+  }
+  if (mode == TUNGGU) {
+    // AUTO: motor masih mati. Tunggu sampai jelas batang menggantung diam atau sedang diangkat.
+    bool gantung = fabsf(inti::bungkus(kd.theta)) < ANGKAT_RAD && fabsf(kd.wf) < ANGKAT_W;
+    if (!gantung) tAngkatMs = ms;
+    if (fabsf(kd.phi) < TEGAK_RAD) {
+      mode = ANGKAT;
+      tMulaiMs = tAngkatMs = ms;
+    } else if (par::SWINGUP && !pernahDiangkat && ms - tAngkatMs >= ANGKAT_MS && fabsf(kd.x) < 0.2f * kd.xSetengah) {
+      mode = SWING;
+      tMulaiMs = ms;  // dorongan awal swing-up dihitung dari sini
+      t = 0;
+    }
+  } else if (mode == ANGKAT && autoAktif && fabsf(kd.phi) > TURUN_RAD) {
+    mode = TUNGGU;  // batang diturunkan lagi; tangan mungkin masih dekat, jadi tanpa swing-up
+    pernahDiangkat = true;
+    tMulaiMs = tAngkatMs = ms;
+  } else if (mode == ANGKAT) {
     bool siap = fabsf(kd.phi) < ANGKAT_RAD && fabsf(kd.wf) < ANGKAT_W &&
-                fabsf(kd.x) < 0.3f * par::X_SETENGAH;
+                fabsf(kd.x) < 0.3f * kd.xSetengah;
     if (!siap) tAngkatMs = ms;
     if (ms - tAngkatMs >= ANGKAT_MS) {
       phiTahan = kd.phi;
@@ -333,6 +402,10 @@ void kendali(uint32_t now) {
     else mode = SWING;
   }
 
+  if (mode == HOMING && !homeDiam) {
+    kd.pindah(V_HOME, HOME_KP, dutyCap);
+    aktif = true;
+  }
   if (mode == BALANCE) {
     kd.balancing(ctrl, dutyCap);
     aktif = true;
@@ -360,6 +433,7 @@ void kendali(uint32_t now) {
            (unsigned long)nTanda);
   if (!kirim(b, false)) dropN++;
   seq++;
+  if (homeBeres) { alasan = "HOME_SELESAI"; selesai(); }
 }
 
 // ---------------- Perintah dari laptop ----------------
@@ -369,11 +443,11 @@ void perintah(char* s) {
   if (!strcmp(s, "TANDA")) { nTanda++; return; }  // penanda gangguan di log
   if (!strcmp(s, "STAT")) {
     char b[240];
-    snprintf(b, sizeof(b), "S,%08lX,%d,%d,%d,%ld,%ld,%.4f,%u,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%s",
+    snprintf(b, sizeof(b), "S,%08lX,%d,%d,%d,%ld,%ld,%.4f,%u,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%s,%.4f",
              (unsigned long)bootId, refOK, PARAMETER_TERISI, dirPlus && dirMinus,
-             (long)par::LIM_MIN, (long)par::LIM_MAX, dutyCap, par::TSTOP_MS, par::SIGN_X,
+             (long)limMin, (long)limMax, dutyCap, par::TSTOP_MS, par::SIGN_X,
              par::SIGN_T, par::SIGN_M, nolT, cekT, PARAMETER_TERISI, par::BALANCE_C1,
-             par::BALANCE_C2, par::SWINGUP, ampPersen, par::ID);
+             par::BALANCE_C2, par::SWINGUP, ampPersen, par::ID, kd.xSetengah);
     kirim(b, true);
     return;
   }
@@ -421,8 +495,8 @@ void perintah(char* s) {
     ctrl = a; durasiMs = d; ok("KERING"); mulai(KERING);
   } else if (sscanf(s, "DIR %ld", &a) == 1 && (a == 1 || a == -1)) {
     if (!siapMotor(false)) return;
-    long tepi = (par::LIM_MAX - par::LIM_MIN) / 4;
-    if (cx < par::LIM_MIN + tepi || cx > par::LIM_MAX - tepi) { tolak("HARUS_DI_TENGAH"); return; }
+    long tepi = (limMax - limMin) / 4;
+    if (cx < limMin + tepi || cx > limMax - tepi) { tolak("HARUS_DI_TENGAH"); return; }
     arahDir = a; ctrl = 0; ok("DIR"); mulai(DIRT);
   } else if (sscanf(s, "BAL %ld %ld", &a, &d) == 2 && (a == 1 || a == 2) && d >= 1000 &&
              d <= 120000) {
@@ -433,9 +507,33 @@ void perintah(char* s) {
              d <= 120000) {
     if (!siapMotor(true)) return;
     if (!par::SWINGUP) { tolak("SWINGUP_TIDAK_DIIZINKAN"); return; }
-    if (fabsf(posisiX()) > 0.2f * par::X_SETENGAH) { tolak("HARUS_DI_TENGAH"); return; }
+    if (fabsf(posisiX()) > 0.2f * kd.xSetengah) { tolak("HARUS_DI_TENGAH"); return; }
     if (fabsf(inti::bungkus(sudut())) > ANGKAT_RAD) { tolak("BATANG_HARUS_MENGGANTUNG"); return; }
     ctrl = a; durasiMs = d; ok("SWING"); mulai(SWING);
+  } else if (!strcmp(s, "HOME")) {        // cart pelan ke tengah, lalu tunggu batang diam di 0
+    // Boleh dimulai di luar batas rel (setelah berhenti di ujung), karena geraknya ke tengah.
+    if (!siapUmum()) return;
+    if (!(dirPlus && dirMinus)) { tolak("ARAH_BELUM_TERBUKTI"); return; }
+    if (millis() - hbMs > HEARTBEAT_MS) { tolak("TANPA_HEARTBEAT"); return; }
+    ctrl = 0; durasiMs = 60000; ok("HOME"); mulai(HOMING);
+  } else if (!strncmp(s, "REL ", 4)) {    // setengah rel aman dari tengah, meter
+    char* akhir;
+    float rel = strtof(s + 4, &akhir);
+    if (akhir == s + 4 || *akhir || !(rel >= REL_MIN)) { tolak("REL_MINIMUM_0.010"); return; }
+    if (rel > par::X_SETENGAH + 1e-6f) { tolak("MELEBIHI_REL_TERUKUR"); return; }
+    float a1 = (par::X_REF - rel) / par::M_PER_COUNT, a2 = (par::X_REF + rel) / par::M_PER_COUNT;
+    limMin = max((long)ceilf(min(a1, a2)), (long)par::LIM_MIN);
+    limMax = min((long)floorf(max(a1, a2)), (long)par::LIM_MAX);
+    kd.xSetengah = rel;
+    ok("REL");
+  } else if (sscanf(s, "AUTO %ld %ld", &a, &d) == 2 && (a == 1 || a == 2) && d >= 1000 &&
+             d <= 120000) {
+    if (!siapMotor(true)) return;
+    if (!(a == 1 ? par::BALANCE_C1 : par::BALANCE_C2)) { tolak("BALANCE_TIDAK_DIIZINKAN"); return; }
+    if (fabsf(posisiX()) > 0.2f * kd.xSetengah) { tolak("HARUS_DI_TENGAH"); return; }
+    ctrl = a; durasiMs = d; ok("AUTO"); mulai(TUNGGU);
+    autoAktif = true;
+    swingAktif = par::SWINGUP;  // jatuh saat balancing -> swing-up lagi hanya jika diizinkan
   } else {
     tolak("PERINTAH_SALAH");
   }

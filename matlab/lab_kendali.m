@@ -21,7 +21,8 @@ fprintf('Data disimpan di: %s\n', S.dir);
 menu = {'Titik nol dan cek tanda', @menu_siap; 'Arah motor', @menu_arah; ...
         'Open-loop + gangguan', @menu_open; 'Uji kering (motor mati)', @menu_kering; ...
         'Balancing, angkat manual', @menu_balance; 'Swing-up + balancing', @menu_swing; ...
-        'Pengaturan CAP / AMP', @menu_atur};
+        'Pengaturan CAP / AMP / rel aman', @menu_atur; 'OTOMATIS: home, lalu swing-up/balancing', @menu_auto; ...
+        'Home: cart ke tengah, batang diam', @menu_home};
 while true
     try
         st = a.status();
@@ -31,7 +32,8 @@ while true
         end
         fprintf('nol x %s | nol theta %s | tanda theta %s | arah motor %s | CAP duty %.3f | AMP %d%%\n', ...
             ok(st.ref), ok(st.nol_t), ok(st.cek_t), ok(st.arah), st.cap, st.amp);
-        fprintf('izin: C1 %s, C2 %s, swing-up %s\n', ok(st.bal(1)), ok(st.bal(2)), ok(st.swing));
+        fprintf('izin: C1 %s, C2 %s, swing-up %s | rel aman +/-%.1f mm dari tengah\n', ...
+            ok(st.bal(1)), ok(st.bal(2)), ok(st.swing), 1e3*st.rel);
         for i = 1:size(menu, 1), fprintf(' %d. %s\n', i, menu{i, 1}); end
         pilih = str2double(input(' 0. Keluar\nPilih: ', 's'));
         if pilih == 0, break; end
@@ -58,11 +60,14 @@ function t = ok(b)
 if b, t = 'OK'; else, t = 'BELUM'; end
 end
 
-function h = jalankan(a, S, nama, perintah, ctrl, durasi, batas, motor)
+function h = jalankan(a, S, nama, perintah, ctrl, durasi, batas, motor, tanyaCatatan)
 % Jalankan satu uji, simpan log-nya, dan catat hasilnya apa pun hasilnya.
+if nargin < 9, tanyaCatatan = true; end
 st = a.status();
 o = alat.panel_kendali();
-pesan = containers.Map({3, 8, 4, 5}, {'Angkat batang sampai tegak, lalu tahan diam...', ...
+pesan = containers.Map({10, 9, 3, 8, 4, 5}, {'Home: cart ke tengah, lalu tunggu batang diam...', ...
+    ['Menunggu: batang menggantung diam = swing-up, ' ...
+    'diangkat ke dekat tegak = balancing'], 'Angkat batang sampai tegak, lalu tahan diam...', ...
     '>>> LEPASKAN SEKARANG, lalu jauhkan tangan <<<', 'Swing-up...', 'BALANCING'});
 modeLalu = alat.Kotak();
 modeLalu.isi = NaN;
@@ -94,7 +99,8 @@ end
 if h.lewat
     fprintf(2, '  ! Cart melewati batas aman. Jangan ulangi sebelum penyebabnya jelas.\n');
 end
-catatan = strtrim(input('  Catatan (kondisi awal, jenis gangguan, dll): ', 's'));
+catatan = '';
+if tanyaCatatan, catatan = strtrim(input('  Catatan (kondisi awal, jenis gangguan, dll): ', 's')); end
 
 kolomIndeks = {'berkas', 'uji', 'ctrl', 'cap', 'amp', 'id_parameter', 'alasan', 'durasi_s', ...
     'n_harap', 'n_terima', 'rusak', 'lewat_batas', 'lama_balance_s', 'balance_di_akhir', ...
@@ -221,8 +227,83 @@ end
 
 function menu_atur(a, ~)
 st = a.status();
-fprintf('\n[7] PENGATURAN (CAP duty %.3f, AMP %d%%)\n', st.cap, st.amp);
+fprintf('\n[7] PENGATURAN (CAP duty %.3f, AMP %d%%, rel aman +/-%.1f mm)\n', st.cap, st.amp, 1e3*st.rel);
 disp('CAP tidak bisa melebihi duty tertinggi yang diuji di kedua arah saat kalibrasi.');
 a.tanya(sprintf('CAP %.4f', alat.angka('  CAP duty (0-1)', st.cap)));
 a.tanya(sprintf('AMP %d', alat.angka('  AMP swing-up (10-100%)', st.amp, true)));
+disp('Rel aman = jarak maksimum cart dari tengah. Hanya bisa DIPERSEMPIT dari hasil kalibrasi.');
+disp('Swing-up dirancang untuk rel hasil kalibrasi; rel yang lebih sempit bisa membuatnya berhenti');
+disp('karena BATAS_PREDIKSI. Untuk rancangan yang sesuai, simulasikan dengan rel itu dan ekspor ulang.');
+disp('Nilai ini hilang jika ESP32 reset.');
+while true
+    rel = alat.angka('  Setengah rel aman (mm dari tengah)', round(1e3*st.rel, 1));
+    try
+        a.tanya(sprintf('REL %.4f', rel/1e3));
+        break
+    catch e
+        if ~strcmp(e.identifier, 'alat:Ditolak'), rethrow(e); end
+        fprintf(2, '  Ditolak: %s\n', e.message);
+    end
+end
+end
+
+function menu_auto(a, S)
+st = a.status();
+disp(newline + "[8] OTOMATIS - home dulu, lalu controller memilih swing-up atau balancing sendiri");
+disp('  1. HOME: cart pelan ke tengah, motor mati, tunggu batang diam menggantung di theta = 0.');
+disp('  2. Langsung lanjut, motor MATI sampai keadaan batang jelas:');
+disp('     - batang menggantung diam 0,3 s  -> swing-up, lalu balancing saat tertangkap');
+disp('     - batang diangkat ke dekat tegak -> tunggu dilepas, lalu balancing (seperti menu 5)');
+disp('       (jika lalu diturunkan lagi, swing-up TIDAK dimulai sendiri: angkat lagi atau STOP)');
+disp('     - jatuh saat balancing          -> swing-up lagi (maks 3 kali)');
+if st.swing
+    disp('  Setelah home batang menggantung diam, jadi swing-up langsung mulai.');
+else
+    disp('  Swing-up DIKUNCI: setelah home, angkat batang dengan tangan; jatuh = berhenti.');
+end
+disp('Setelah uji berhenti, Anda ditanya apakah cart dikembalikan ke tengah dan uji diulang.');
+disp('Lakukan menu 5 dan 6 dulu untuk controller ini. Area putaran batang harus kosong.');
+c = pilih_ctrl();
+durasi = alat.angka('  Lama balancing/swing-up (s, 1-120)', 30);
+if ~alat.siap_motor(a), return; end
+alat.tunggu('Tangan jauh dari jalur cart dan putaran batang. Enter...');
+while true
+    if ~pulang(a, S), return; end
+    h = jalankan(a, S, 'otomatis', sprintf('AUTO %d %d', c, durasi_ms(durasi)), c, durasi, durasi + 70, true);
+    if any(strcmp(h.alasan, {'STOP_PENGGUNA', 'TANPA_AKHIR', 'HEARTBEAT_PUTUS', 'ENCODER_ILEGAL', 'ARAH_SALAH'}))
+        return   % dihentikan pengguna atau ada gangguan alat: jangan ulang otomatis
+    end
+    if h.lewat
+        % Cart sudah melewati batas: boleh dikembalikan ke tengah, tetapi jangan diulang.
+        if alat.ya('  Kembalikan cart ke tengah (home)?'), pulang(a, S); end
+        return
+    end
+    if ~alat.ya('  Home, lalu ulangi otomatis?'), return; end
+end
+end
+
+function menu_home(a, S)
+disp(newline + "[9] HOME - cart pelan ke tengah, lalu tunggu batang diam di theta = 0");
+disp('Boleh dimulai dari luar batas rel (misalnya setelah berhenti di ujung): cart hanya bergerak ke tengah.');
+if ~alat.siap_motor(a), return; end
+alat.tunggu('Tangan jauh dari jalur cart. Enter...');
+pulang(a, S);
+end
+
+function ok = pulang(a, S)
+% Home lewat firmware. ok = cart di tengah dan batang diam menggantung di theta = 0.
+h = jalankan(a, S, 'home', 'HOME', 0, 50, 60, true, false);
+ok = strcmp(h.alasan, 'HOME_SELESAI');
+if ok, return; end
+fprintf(2, '  Home tidak selesai (%s).\n', h.alasan);
+switch h.alasan
+    case 'BATANG_BELUM_DIAM'
+        disp('  Cart sudah di tengah, tetapi batang tidak diam di theta = 0 dalam 30 s.');
+        if ~isempty(h.data)
+            fprintf('  theta terakhir %.1f deg. Jika batang sebenarnya diam, titik nol theta bergeser: ulangi menu 1.\n', ...
+                rad2deg(h.data(end, 8)));
+        end
+    case {'HOME_TIDAK_SAMPAI', 'MACET'}
+        disp('  Cart tidak sampai ke tengah. Cek CAP (menu 7), jalur cart, dan sabuk/roda.');
+end
 end

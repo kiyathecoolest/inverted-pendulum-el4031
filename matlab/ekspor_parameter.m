@@ -39,12 +39,19 @@ for n = nama
         error('%s di rancangan berbeda dari hasil identifikasi. Jalankan ulang simulasi_swingup.', n{1});
     end
 end
-if abs(P.X - (P.x_max - P.x_min)/2) > 1e-9
-    error('Rancangan memakai setengah rel percobaan, bukan hasil ukur. Jalankan simulasi tanpa argumen kedua.');
+Xukur = (P.x_max - P.x_min)/2;
+if P.X > Xukur + 1e-9
+    error('Setengah rel di rancangan (%.1f mm) lebih lebar dari hasil ukur (%.1f mm).', 1e3*P.X, 1e3*Xukur);
 end
 lim = [P.x_min, P.x_max]/P.m_per_count;
 if max(abs(lim(:) - konfig.lim(:))) > 1
     error('Batas rel di konfig.json berbeda dari identifikasi. Jalankan ulang identifikasi dan simulasi.');
+end
+% Rel yang dipersempit saat simulasi (simulasi_swingup(sumber, X)) juga dipakai firmware.
+limFw = konfig.lim(:)';
+if P.X < Xukur - 1e-9
+    limFw = [ceil((P.x_ref - P.X)/P.m_per_count), floor((P.x_ref + P.X)/P.m_per_count)];
+    fprintf('Rel dipersempit: +/-%.1f mm dari tengah (hasil ukur +/-%.1f mm).\n', 1e3*P.X, 1e3*Xukur);
 end
 
 bal = [H.C1.gangguan_maks, H.C2.gangguan_maks] > 0;
@@ -70,7 +77,7 @@ t{end+1} = sprintf('constexpr bool BALANCE_C1 = %s, BALANCE_C2 = %s, SWINGUP = %
 t{end+1} = '// Alat';
 t{end+1} = sprintf('constexpr int SIGN_X = %d, SIGN_T = %d, SIGN_M = %d;', konfig.sx, konfig.st, konfig.sm);
 t{end+1} = sprintf('constexpr float M_PER_COUNT = %s, RAD_PER_COUNT = %s;', num(P.m_per_count), num(P.rad_per_count));
-t{end+1} = sprintf('constexpr long LIM_MIN = %d, LIM_MAX = %d;      // count dari ujung A', konfig.lim(1), konfig.lim(2));
+t{end+1} = sprintf('constexpr long LIM_MIN = %d, LIM_MAX = %d;      // count dari ujung A', limFw(1), limFw(2));
 t{end+1} = sprintf('constexpr float X_REF = %s, X_SETENGAH = %s;', num(P.x_ref), num(P.X));
 t{end+1} = sprintf('constexpr float DUTY_TERUJI = %s;      // duty tertinggi yang diuji di kedua arah', num(P.duty_batas));
 t{end+1} = sprintf('constexpr int DUTY_LEVEL = %d;      // resolusi PWM saat kalibrasi', P.duty_level);

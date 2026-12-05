@@ -158,6 +158,7 @@ classdef Alat < handle
                 st.swing = b(17);
                 st.amp = n(18);
                 st.id = f{20};
+                if numel(f) > 20, st.rel = n(20); else, st.rel = NaN; end   % setengah rel aman (m)
                 pesan = {'ESP32 RESET. Titik nol dan cek arah HILANG: ulangi menu 1 dan 2.', ...
                          'Cari penyebabnya (catu daya, noise motor, kabel USB) sebelum lanjut.'};
             end
