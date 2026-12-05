@@ -29,6 +29,7 @@ classdef Alat < handle
     properties (Access = protected)
         s = []                % objek serialport
         buf = uint8([])
+        antre = {}            % baris yang datang bersama jawaban tanya(), belum dipakai
         mintaStop = false
         mintaTanda = 0
         ujiAktif = false
@@ -70,11 +71,14 @@ classdef Alat < handle
 
         function baris = bacaBaris(obj)
             % Semua baris yang sudah lengkap dan lolos checksum (tanpa "*CC").
-            baris = {};
+            % Baris sisa dari tanya() dikembalikan lebih dulu, sesuai urutan datang.
+            baris = obj.antre;
+            obj.antre = {};
             b = obj.bacaMentah();
             if ~isempty(b), obj.buf = [obj.buf, b]; end
             k = find(obj.buf == 10, 1, 'last');
             if isempty(k), return; end
+            lama = baris;
             teks = char(obj.buf(1:k-1));
             obj.buf = obj.buf(k+1:end);
             semua = strsplit(teks, char(10));
@@ -91,7 +95,7 @@ classdef Alat < handle
                     baris{m} = isi;
                 end
             end
-            baris = baris(1:m);
+            baris = [lama, baris(1:m)];
         end
 
         function f = tanya(obj, perintah, awalan, batas)
@@ -111,6 +115,10 @@ classdef Alat < handle
                     % Jawaban "O" harus menyebut perintah yang sama.
                     if strcmp(f{1}, awalan) && (~strcmp(awalan, 'O') || ...
                             (numel(f) > 1 && strcmp(f{2}, nama)))
+                        % Baris sesudah jawaban (mis. sampel "D" pertama uji yang
+                        % baru dimulai) disimpan untuk bacaBaris() berikutnya.
+                        % Dulu dibuang: tiap uji kehilangan ~30 sampel awal.
+                        obj.antre = L(i+1:end);
                         return
                     end
                 end
