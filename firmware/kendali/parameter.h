@@ -21,8 +21,9 @@ constexpr float DUTY_TERUJI = 0.0f;           // duty tertinggi yang diuji di ke
 constexpr int DUTY_LEVEL = 256;               // resolusi PWM saat kalibrasi
 constexpr unsigned PWM_HZ = 1000;             // frekuensi PWM saat kalibrasi
 constexpr unsigned TSTOP_MS = 500;
-// Model
+// Model (nilai identifikasi; model dua arah masuk lewat AD/BD/K/L dan MU/B_THETA untuk swing-up)
 constexpr float OMEGA = 1.0f, C_KOPLING = 1.0f, K_MOTOR = 1.0f, TAU = 1.0f;
+constexpr float MU = 0.0f, B_THETA = 0.0f;
 constexpr float UC_PLUS = 0.0f, UC_MINUS = 0.0f, UB_PLUS = 0.0f, UB_MINUS = 0.0f;
 constexpr float RHO = 0.0f, UM_MAKS = 0.0f, V_MAKS = 0.0f;
 // Rancangan
@@ -31,5 +32,5 @@ constexpr float K[4] = {0, 0, 0, 0};
 constexpr float AD[4][4] = {{0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}};
 constexpr float BD[4] = {0, 0, 0, 0};
 constexpr float L[4][2] = {{0, 0}, {0, 0}, {0, 0}, {0, 0}};
-constexpr float SW_A = 0.0f, SW_KP = 0.0f, SW_LEAD = 0.0f, SW_TANGKAP = 0.0f;
+constexpr float SW_A = 0.0f, SW_KP = 0.0f, SW_LEAD = 0.0f, SW_TANGKAP = 0.0f, SW_ZONA = 0.0f;
 }  // namespace par

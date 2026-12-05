@@ -18,7 +18,7 @@ H = struct('sumber', sumber, 'parameter', P, 'rancangan', D);
 
 fprintf('\n===== BALANCING DARI DEKAT TEGAK + GANGGUAN (dphi diberi lonjakan sesaat) =====\n');
 fprintf('Mulai dari phi = 0, cart di tengah. "Pulih" = lonjakan terbesar yang pulih di kedua arah.\n');
-kosong = struct('A', 0, 'kp', 0, 'lead', 0, 'tangkap', 0);   % tidak dipakai saat balancing
+kosong = struct('A', 0, 'kp', 0, 'lead', 0, 'tangkap', 0, 'zona', 0);   % tidak dipakai saat balancing
 for c = 1:2
     pulih = 0;
     for d = 0.1:0.1:3
@@ -33,28 +33,32 @@ end
 
 fprintf('\n===== PENCARIAN PARAMETER SWING-UP (setengah rel aman %.0f mm, duty maks %.3f) =====\n', ...
     1e3*P.X, P.duty_batas);
-% Setiap kandidat diuji pada model nominal dan 8 variasi, untuk C1 dan C2.
+% Setiap kandidat diuji pada model nominal dan semua variasi (pendulum.variasi), untuk C1 dan C2.
 V = pendulum.variasi(P);
 terbaik = struct('skor', -1, 'waktu', inf);
-for A = [0.5 0.65 0.8]*P.X
-    for kp = [8 14 20]
-        for lead = [0.04 0.08 0.12 0.16]
-            for tangkap = deg2rad([12 18])
-                S = struct('A', A, 'kp', kp, 'lead', lead, 'tangkap', tangkap);
-                r1 = pendulum.simulasi(P, P, D, S, 1, struct('mulai', 'gantung'));
-                if ~r1.berhasil, continue; end
-                r2 = pendulum.simulasi(P, P, D, S, 2, struct('mulai', 'gantung'));
-                if ~r2.berhasil, continue; end
-                skor = 0;
-                for i = 1:numel(V)
-                    for c = 1:2
-                        r = pendulum.simulasi(P, V{i}, D, S, c, struct('mulai', 'gantung'));
-                        skor = skor + r.berhasil;
+% Kisi dipilih dari pencarian 5 Des 2026 (model dua arah, angka contoh); kandidat yang gagal
+% pada model nominal langsung dilewati.
+for A = [0.5 0.65]*P.X
+    for kp = [11 14 17]
+        for lead = [0.08 0.12 0.16]
+            for tangkap = deg2rad([15 18])
+                for zona = deg2rad([0 25 35])
+                    S = struct('A', A, 'kp', kp, 'lead', lead, 'tangkap', tangkap, 'zona', zona);
+                    r1 = pendulum.simulasi(P, P, D, S, 1, struct('mulai', 'gantung'));
+                    if ~r1.berhasil, continue; end
+                    r2 = pendulum.simulasi(P, P, D, S, 2, struct('mulai', 'gantung'));
+                    if ~r2.berhasil, continue; end
+                    skor = 0;
+                    for i = 1:numel(V)
+                        for c = 1:2
+                            r = pendulum.simulasi(P, V{i}, D, S, c, struct('mulai', 'gantung'));
+                            skor = skor + r.berhasil;
+                        end
                     end
-                end
-                w = r1.t_tangkap + r2.t_tangkap;
-                if skor > terbaik.skor || (skor == terbaik.skor && w < terbaik.waktu)
-                    terbaik = struct('skor', skor, 'waktu', w, 'S', S);
+                    w = r1.t_tangkap + r2.t_tangkap;
+                    if skor > terbaik.skor || (skor == terbaik.skor && w < terbaik.waktu)
+                        terbaik = struct('skor', skor, 'waktu', w, 'S', S);
+                    end
                 end
             end
         end
@@ -70,8 +74,8 @@ end
 S = terbaik.S;
 H.swingup = S;
 H.skor_variasi = terbaik.skor;
-fprintf('Terpilih: A=%.0f mm, kp=%g 1/s, lead=%.0f ms, sudut tangkap=%.0f deg\n', ...
-    1e3*S.A, S.kp, 1e3*S.lead, rad2deg(S.tangkap));
+fprintf('Terpilih: A=%.0f mm, kp=%g 1/s, lead=%.0f ms, sudut tangkap=%.0f deg, zona luncur=%.0f deg\n', ...
+    1e3*S.A, S.kp, 1e3*S.lead, rad2deg(S.tangkap), rad2deg(S.zona));
 fprintf('Berhasil pada %d dari %d uji variasi parameter (C1 + C2)\n', terbaik.skor, 2*numel(V));
 if terbaik.skor < 2*numel(V)
     fprintf(2, 'Belum tahan terhadap semua variasi: perlu perbaikan sebelum dicoba di alat.\n');

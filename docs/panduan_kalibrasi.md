@@ -6,7 +6,7 @@ Panduan ini menjelaskan cara **mencari setiap nilai**: rumusnya, langkah di lab,
 
 ```
 Laptop                                   ESP32
-tools/lab.py  ── perintah, heartbeat ──► firmware/kalibrasi/kalibrasi.ino ──► L298N ──► motor
+matlab/lab_kalibrasi.m  ── perintah, heartbeat ──► firmware/kalibrasi/kalibrasi.ino ──► L298N ──► motor
       ▲                                        │
       └──────── data mentah (checksum) ◄───────┴──── 2 encoder
       │
@@ -20,7 +20,7 @@ data/<sesi>/*.csv ──► matlab/identifikasi.m ──► hasil/parameter.json
 | Program | Tugas |
 |---|---|
 | `firmware/kalibrasi/kalibrasi.ino` | Menggerakkan motor, membaca encoder 500 kali/detik, menjalankan pengaman. **Tidak menghitung parameter.** |
-| `tools/lab.py` | Memandu uji, mengirim heartbeat, memeriksa data, menyimpan CSV |
+| `matlab/lab_kalibrasi.m` | Memandu uji, mengirim heartbeat, memeriksa data, menyimpan CSV |
 | `matlab/identifikasi.m` | Menghitung parameter dan membandingkan model dengan data |
 | `matlab/simulasi_swingup.m` | Merancang C1 dan C2, lalu menyimulasikan swing-up + balancing |
 
@@ -52,7 +52,7 @@ $E_n=-2$ saat diam menggantung dan $E_n=0$ saat diam tegak. Untuk **menambah** e
 ## 3. Persiapan
 
 ### 3.1 Keselamatan
-- Siapkan **pemutus daya motor fisik**. Spasi, Ctrl+C, dan USB bukan pengganti pemutus daya.
+- Siapkan **pemutus daya motor fisik**. Tombol STOP/SPASI, Ctrl+C, dan USB bukan pengganti pemutus daya.
 - Satu orang memegang laptop, satu orang siap memutus daya. Jauhkan tangan, rambut, dan kabel dari jalur cart.
 - **Menu 1–5 dan 10: daya motor MATI.** Menu 6–8: daya motor menyala. Matikan lagi dayanya sebelum menyentuh cart.
 - **Encoder cart yang rusak tidak bisa digantikan program.** Pada uji arah dan deadzone, duty naik perlahan sampai ada gerakan terbaca. Jika encoder cart mati, cart bisa bergerak tanpa terdeteksi. **Begitu cart terlihat bergerak tetapi uji tidak berhenti, putus daya.** Jangan lanjut ke menu 6 jika menu 1–3 belum benar.
@@ -78,22 +78,20 @@ Pengaman di firmware:
 ### 3.3 Perangkat lunak
 1. Di Arduino IDE, buka `firmware/kalibrasi/kalibrasi.ino` dan pilih board yang **sesuai label ESP32 kalian**. Matikan daya motor, lalu upload. Catatan: saat firmware di-upload atau ESP32 di-reset, keadaan pin motor belum tentu aman. **Daya motor harus mati.**
 2. Tutup Serial Monitor, karena port hanya bisa dipakai satu program.
-3. Dari folder utama repo (`inverted-pendulum-el4031`), pasang pyserial sekali saja:
-   ```powershell
-   python -m pip install pyserial
+3. Di MATLAB, pindah ke folder `matlab` di repo ini. `serialportlist` menampilkan port yang tersedia.
+4. Jalankan (ganti `COM5` dan nama sesi; tanpa argumen, port dipilih dari daftar):
+   ```matlab
+   lab_kalibrasi('COM5', '2026-12-06_alat2');
    ```
-4. Jalankan (ganti `COM5` dan nama sesi):
-   ```powershell
-   python tools/lab.py COM5 --sesi 2026-12-02_alat1
-   ```
+   Menu berjalan di Command Window. Setiap uji membuka jendela grafik real-time (cx, ct, duty, fase). Untuk berhenti: tombol **STOP** atau **SPASI** di jendela grafik (jendela itu harus aktif), atau Ctrl+C di Command Window. Setelah uji, fokus kembali ke Command Window untuk pertanyaan berikutnya.
 
 **Gunakan nama sesi berbeda untuk setiap alat.** Di log lama, dua uji pertama ternyata berasal dari alat lain yang rusak, sehingga datanya tercampur. Pakai sesi baru juga jika mekanik, skala, atau kabel berubah.
 
-Jangan menutup `lab.py` di tengah pengambilan data. Membuka port biasanya me-reset ESP32, sehingga **titik nol, batas, dan tanda hilang**. Jika itu terjadi, ulangi menu 1, 2, dan 6. Menu 5 selalu mengatur ulang θ = 0. CAP dan TSTOP juga kembali ke nilai awal.
+Jangan menutup `lab_kalibrasi` di tengah pengambilan data. Membuka port biasanya me-reset ESP32, sehingga **titik nol, batas, dan tanda hilang**. Jika itu terjadi, ulangi menu 1, 2, dan 6. Menu 5 selalu mengatur ulang θ = 0. CAP dan TSTOP juga kembali ke nilai awal.
 
 ## 4. Cara mencari setiap nilai
 
-Urutan: **1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 → 10**. Menu 9 dipakai untuk menaikkan CAP. Setelah menu 3–5, kalian sudah bisa menjalankan MATLAB untuk memeriksa data awal sebelum menyalakan motor.
+Urutan: **11 → 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 → 10**. Menu 9 dipakai untuk menaikkan CAP. Menu 11 (ukuran fisik) tidak memakai motor dan bisa dilakukan kapan saja dalam sesi yang sama. Setelah menu 3–5, kalian sudah bisa menjalankan MATLAB untuk memeriksa data awal sebelum menyalakan motor.
 
 ### 4.1 Tanda encoder — menu 1
 **Dicari:** tanda `sx` dan `st`, supaya arah di program sama dengan konvensi.
@@ -262,6 +260,16 @@ Jadi tanda θ dicek **dua kali**: dengan dorongan tangan dan dengan gerakan moto
 
 ### 4.9 Hitungan encoder yang hilang — menu 10
 Setelah uji motor, **matikan daya motor**, lalu dorong cart lagi ke ujung A dengan cara yang sama. Hasilnya harus berada di dalam sebaran `nol_ulang` dari menu 2. Jika tidak, encoder mungkin kehilangan hitungan atau sabuk selip. Perhatikan juga angka **transisi ilegal** setelah setiap uji; seharusnya 0. Angka 0 saja **belum membuktikan** tidak ada hitungan yang hilang, jadi menu 10 tetap diperlukan.
+
+### 4.10 Ukuran fisik M, m, L, l — menu 11
+**Dicari:** besaran untuk model dua arah ([docs/model_dinamika.md](model_dinamika.md)). Tanpa keempatnya, MATLAB menolak merancang pengendali.
+
+- **M**: lepas batang, timbang cart beserta semua yang ikut bergerak lurus dengannya. Sabuk dan rotor motor tidak ditimbang; pengaruhnya diuji lewat variasi parameter.
+- **m**: timbang batang beserta poros/baut yang ikut berputar.
+- **L**: panjang batang dari sumbu poros ke ujung bawah.
+- **l**: letakkan batang di tepi tajam sampai seimbang; ukur dari titik seimbang ke sumbu poros. Jangan memakai L/2 kecuali batang benar-benar seragam.
+
+Setiap besaran diukur 3 kali; program memperingatkan jika sebarannya lebih dari 5%. Hasil masuk ke `konfig.json` dan `titik_fisik.csv`. Pemeriksa silang di MATLAB: $J_p = mgl/\omega^2$ dari ayunan dibandingkan dengan $mL^2/3$, dan $ml/J_p$ dibandingkan dengan `c_ukur`.
 
 ## 5. Mengolah data di MATLAB
 

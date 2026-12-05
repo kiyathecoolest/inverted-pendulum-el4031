@@ -26,6 +26,7 @@ end
 opsi = bawaan;
 
 T = D.Ts; nsub = 10; h = T/nsub;
+Fg = pendulum.fisik(G);                  % parameter fisik "alat" yang disimulasikan (model dua arah)
 gantung = strcmp(opsi.mulai, 'gantung');
 if isempty(opsi.lama)
     if gantung, opsi.lama = 25; else, opsi.lama = 5; end
@@ -73,7 +74,7 @@ for k = 1:N
 
     if ~opsi.kendali                         % open-loop: motor mati
         if opsi.rekam, L(k, :) = [t, z', 0, xm, phi, vf, wf, xh', 0]; end
-        for j = 1:nsub, z = langkah(z, 0, G, h); end
+        for j = 1:nsub, z = langkah(z, 0, G, Fg, h); end
         continue
     end
 
@@ -116,19 +117,7 @@ for k = 1:N
             vh = xh(2);
         end
     else
-        % Energi ternormalisasi: -2 menggantung, 0 tegak
-        E = wf^2/(2*P.omega^2) - cos(tm) - 1;
-        tp = tm; wp = wf;
-        for j = 1:4                          % prediksi fase singkat ke depan
-            wp = wp - P.omega^2*sin(tp)*S.lead/4;
-            tp = tp + wp*S.lead/4;
-        end
-        if t < 0.2
-            xr = S.A;                        % dorongan awal: batang masih diam
-        else
-            xr = S.A*max(-1, min(1, -3*E))*sign(wp*cos(tp));
-        end
-        um = S.kp*(xr - xm)/P.K;
+        um = pendulum.swingup(P, S, t, xm, vf, tm, wf);
         vh = vf;
     end
     um = max(-P.um_maks, min(P.um_maks, um));
@@ -142,7 +131,7 @@ for k = 1:N
 
     % --- Alat nonlinear ---
     for j = 1:nsub
-        z = langkah(z, u, G, h);
+        z = langkah(z, u, G, Fg, h);
     end
     x_maks = max(x_maks, abs(z(1)));
     if bal && t - t_tangkap > 3
@@ -181,32 +170,37 @@ um_eff = u - tambah;
 if abs(v) < 0.005 && abs(u) < ub, um_eff = 0; end
 end
 
-function z = langkah(z, u, G, h)
-% Motor dan gesekan (Euler setengah implisit, h = 1 ms), lalu batang
+function z = langkah(z, u, G, F, h)
+% Model dua arah (pendulum.fisik): cart dan batang saling memengaruhi.
+%   Mp*x'' + ml*cos(th)*th'' = Fm - Ff*sign(v) + ml*sin(th)*th'^2
+%   ml*cos(th)*x'' + Jp*th'' = h2,  h2 = -b_th*th' - Tk*tanh(th'/0.02) - mgl*sin(th)
+% th'' dieliminasi: Me*x'' = Fm - Ff*sign(v) + ml*sin(th)*th'^2 - ml*cos(th)*h2/Jp,
+% Me = Mp - (ml cos th)^2/Jp. Redaman cart dihitung setengah implisit (h = 1 ms), lalu batang.
+% Cart diam dan |u| < ub: gesekan statik menahan cart (x'' = 0), batang berayun di poros diam.
 v = z(2);
 diam = abs(v) < 1e-3;
-if u >= 0, K = G.K_plus; uc = G.uc_plus; tau = G.tau_plus; ub = G.ub_plus;
-else, K = G.K_minus; uc = G.uc_minus; tau = G.tau_minus; ub = G.ub_minus; end
-rho = G.rho_gesekan;
-if u == 0
-    dorong = 0; gesek = G.fc_lepas; lambat = G.fv_lepas;
+if u >= 0, ku = F.ku_plus; beq = F.beq_plus; Fk = F.Fk_plus; udz = F.udz_plus; ub = G.ub_plus;
+else, ku = F.ku_minus; beq = F.beq_minus; Fk = F.Fk_minus; udz = F.udz_minus; ub = G.ub_minus; end
+st = sin(z(3)); ct = cos(z(3));
+h2 = -F.b_th*z(4) - F.Tk*tanh(z(4)/0.02) - F.mgl*st;
+if u == 0                                    % motor dilepas (coast): tanpa redaman back-EMF
+    dorong = 0; gesek = F.Fk_lepas; b = F.bx;
 else
-    dorong = K*sign(u)*max(abs(u) - (1 - rho)*uc, 0)/tau;
-    gesek = K*rho*uc/tau;
-    lambat = 1/tau;
+    dorong = ku*sign(u)*max(abs(u) - udz, 0); gesek = Fk; b = beq;
 end
 if diam && abs(u) < ub
     vb = 0;
 else
     if diam, s = sign(u); else, s = sign(v); end
-    vb = (v + h*(dorong - gesek*s))/(1 + h*lambat);
+    Me = F.Mp - (F.ml*ct)^2/F.Jp;
+    reaksi = F.ml*st*z(4)^2 - F.ml*ct*h2/F.Jp;   % gaya dari batang ke cart
+    vb = (v + h*(dorong - gesek*s + reaksi)/Me)/(1 + h*b/Me);
     if ~diam && vb*v < 0 && abs(u) < ub, vb = 0; end   % gesekan tidak membalik arah gerak
 end
 a = (vb - v)/h;
 z(1) = z(1) + h*(v + vb)/2;
 z(2) = vb;
-w2 = G.omega^2;
-f = @(th, w) -w2*sin(th) - G.b_theta*w - G.fp_theta*tanh(w/0.02) - G.c*cos(th)*a;
+f = @(th, w) (-F.b_th*w - F.Tk*tanh(w/0.02) - F.mgl*sin(th) - F.ml*cos(th)*a)/F.Jp;
 k1 = f(z(3), z(4));
 wm = z(4) + h/2*k1;
 k2 = f(z(3) + h/2*z(4), wm);

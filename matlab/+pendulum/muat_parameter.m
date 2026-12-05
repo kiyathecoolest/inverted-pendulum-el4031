@@ -9,24 +9,27 @@ if strcmp(sumber, 'contoh')
         'rho_gesekan', 0.6, 'fc_lepas', 3.0, 'fv_lepas', 4.0, ...
         'm_per_count', 4.2e-5, 'rad_per_count', 2*pi/4000, 'x_min', 0.03, 'x_max', 0.21, ...
         'duty_uji_plus', 1, 'duty_uji_minus', 1, 'tstop_ms', 80, ...
-        'duty_level', 256, 'pwm_hz', 1000);
+        'duty_level', 256, 'pwm_hz', 1000, 'M_cart', 0.30, 'm_batang', 0.15, 'l_pm', 0.15);
 else
     P = jsondecode(fileread(sumber));
     folder = fileparts(sumber);
     perlu = {'omega', 'b_theta', 'fp_theta', 'c_ukur', 'K_plus', 'K_minus', 'uc_plus', 'uc_minus', ...
         'tau_plus', 'tau_minus', 'ub_plus', 'ub_minus', 'rho_gesekan', 'fc_lepas', 'fv_lepas', ...
         'm_per_count', 'rad_per_count', 'x_min', 'x_max', 'duty_uji_plus', 'duty_uji_minus', 'tstop_ms', ...
-        'duty_level', 'pwm_hz'};
+        'duty_level', 'pwm_hz', 'M_cart', 'm_batang', 'l_pm'};
     kurang = perlu(~isfield(P, perlu));
     if ~isempty(kurang)
         error('Parameter belum diukur: %s. Lengkapi dulu datanya; nilai tidak akan diasumsikan.', ...
             strjoin(kurang, ', '));
     end
     if P.c_ukur <= 0
-        error('c_ukur <= 0: tanda theta terhadap x masih salah. Ulangi menu 1 lab.py.');
+        error('c_ukur <= 0: tanda theta terhadap x masih salah. Ulangi menu 1 lab_kalibrasi.');
     end
 end
-P.c = P.c_ukur;
+% Model dua arah (pendulum.fisik): kopling c = ml/Jp = omega^2/g. c_ukur hanya pemeriksa tanda dan besar.
+F = pendulum.fisik(P);
+P.c = F.c;
+P.mu = F.ml/F.Mp;                       % ml/(M+m): reaksi batang ke cart, untuk swing-up
 P.X = (P.x_max - P.x_min)/2;
 % Rata-rata dua arah untuk desain; simulasi tetap memakai nilai tiap arah.
 P.K = (P.K_plus + P.K_minus)/2;

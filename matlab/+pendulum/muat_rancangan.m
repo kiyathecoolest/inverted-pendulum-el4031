@@ -18,4 +18,8 @@ D.K = reshape(D.K, 1, []);              % jsondecode mengubah vektor baris menja
 D.Bd = D.Bd(:);
 D.pole_obs = reshape(D.pole_obs, 1, []);
 if isfield(H, 'swingup'), S = H.swingup; end
+if ~isempty(S) && ~isfield(S, 'zona')
+    error(['%s dibuat dengan hukum swing-up lama (model satu arah, sebelum 5 Des 2026). ' ...
+        'Jalankan ulang simulasi_swingup.'], f);
+end
 end

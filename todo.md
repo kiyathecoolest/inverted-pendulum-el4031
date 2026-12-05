@@ -10,10 +10,10 @@
 **Description:** Mengukur seluruh besaran mekanik dasar secara langsung tanpa mengandalkan angka lama yang saling bertentangan di repositori sebelumnya.
 **Acceptance criteria:**
 - [ ] Panjang rel total fisik dan rentang aman gerak cart ($x_{\min}, x_{\max}$) terukur dengan penggaris/kaliper (dalam cm/m).
-- [ ] Massa cart + efektif sabuk ($M$), massa batang pendulum ($m$), panjang batang ($L$), dan titik pusat massa ($l$ dengan uji keseimbangan jari/pisau) tertimbang/terukur.
+- [ ] Massa cart + efektif sabuk ($M$), massa batang pendulum ($m$), panjang batang ($L$), dan titik pusat massa ($l$ dengan uji keseimbangan jari/pisau) tertimbang/terukur dan disimpan lewat `lab_kalibrasi` menu 11 (wajib untuk model dua arah, lihat `docs/model_dinamika.md`).
 - [ ] Jumlah pulsa per 1 putaran penuh (360 deg) Encoder A dan jumlah pulsa per jarak tempuh terukur (misal 10 cm) Encoder B tercatat dalam mode pembacaan yang konsisten (1x vs 4x).
 **Verification:**
-- [ ] Menu 1–4 `lab.py` selesai: tanda encoder, rel, skala cart (sisa maks $\le$ 1 mm), dan skala sudut.
+- [ ] Menu 1–4 `lab_kalibrasi` selesai: tanda encoder, rel, skala cart (sisa maks $\le$ 1 mm), dan skala sudut.
 - [ ] Batas aman berada di daerah yang ringan; penyebab cart macet di ujung sudah diperiksa.
 - [ ] Manual check: Menggeser cart manual sejauh 10 cm dan memutar pendulum tepat 1 putaran penuh menghasilkan pembacaan Serial yang cocok dengan penggaris/busur (error < 2%).
 **Dependencies:** None
@@ -24,18 +24,18 @@
 ---
 
 ### Task 2: Verifikasi wiring & uji komponen elektronika individual (`.ino` + `.py` logger)
-**Description:** Memastikan koneksi pin (ESP32–L298N–12V–Encoder A & B), common ground, dan menguji **masing-masing komponen elektronika secara terpisah** (syarat rubrik Implementasi Hardware poin 30) dengan penyimpanan log `.csv`/`.txt` via Python.
+**Description:** Memastikan koneksi pin (ESP32–L298N–12V–Encoder A & B), common ground, dan menguji **masing-masing komponen elektronika secara terpisah** (syarat rubrik Implementasi Hardware poin 30) dengan penyimpanan log `.csv` via MATLAB (`lab_kalibrasi.m`).
 **Acceptance criteria:**
 - [ ] Tabel pinout terverifikasi sesuai wiring aktual (`ENA`, `IN1`, `IN2`, `ENCA1/2`, `ENCB1/2`, supply 12 V, GND bersama).
 - [ ] Uji individual Encoder A (sudut), Encoder B (cart), dan Motor DC + L298N berhasil dijalankan serta log pengujian masing-masing komponen tersimpan sebagai `.csv`.
 - [ ] Tegangan sinyal encoder $\le$ 3,3 V sebelum disambungkan ke ESP32, dan tipe outputnya tercatat.
 - [ ] Duty positif secara konsisten menggerakkan cart ke arah $+x$ (dari A ke B), dan mendorong ujung bawah batang ke arah $+x$ menaikkan $\theta$ tanpa *missed counts* atau *noise* saat motor menyala.
 **Verification:**
-- [ ] Manual check: Mengembalikan cart ke titik nol setelah beberapa kali maju-mundur menghasilkan bacaan encoder kembali ke $0 \pm 2$ count; file `.csv` hasil Python valid dan terbaca di MATLAB.
+- [ ] Manual check: Mengembalikan cart ke titik nol setelah beberapa kali maju-mundur menghasilkan bacaan encoder kembali ke $0 \pm 2$ count; file `.csv` hasil logger MATLAB valid dan terbaca di MATLAB.
 **Dependencies:** Task 1
 **Files likely touched:**
 - `firmware/kalibrasi/kalibrasi.ino`
-- `tools/lab.py` (menu 1, 6, 10)
+- `matlab/lab_kalibrasi.m` (menu 1, 6, 10)
 **Estimated scope:** Small (2 files)
 
 ---
@@ -55,7 +55,7 @@
 **Dependencies:** Task 2
 **Files likely touched:**
 - `firmware/kalibrasi/kalibrasi.ino`
-- `tools/lab.py` (menu 5, 7, 8, 9)
+- `matlab/lab_kalibrasi.m` (menu 5, 7, 8, 9)
 - `matlab/identifikasi.m`
 - `data/<sesi>/`
 **Estimated scope:** Medium (3 scripts + CSV logs)
@@ -136,15 +136,15 @@
 ### Task 7A: Perancangan Swing-Up dan Perpindahan Mode
 **Description:** Merancang swing-up dari $\theta=0$ ke sekitar $\pm\pi$ di dalam batas rel, lalu menangkap batang dengan C1 atau C2. C1 dan C2 memakai parameter swing-up yang sama.
 **Acceptance criteria:**
-- [ ] Penurunan energi dan arah gerak cart untuk menambah energi ditulis dengan konvensi $\theta$ proyek.
+- [x] Penurunan energi dan arah gerak cart untuk menambah energi ditulis dengan konvensi $\theta$ proyek (`docs/model_dinamika.md` §5; hukum dua arah dengan kompensasi reaksi batang dan zona luncur, 5 Des 2026).
 - [ ] Syarat tangkap memakai $\phi$, $\dot\phi$, kecepatan cart, dan posisi cart. Observer diisi dengan state terukur sebelum pindah ke C2.
 - [ ] Simulasi dengan **parameter terukur** berhasil untuk C1 dan C2, termasuk pada semua variasi parameter.
 **Verification:**
 - [ ] `simulasi_swingup` tidak menyentuh batas rel dan menjaga batang tegak setelah ditangkap.
 **Dependencies:** Checkpoint 1, Task 6, Task 7
 **Files likely touched:**
-- `matlab/simulasi_swingup.m`
-**Estimated scope:** Medium (1 file)
+- `matlab/simulasi_swingup.m`, `matlab/+pendulum/swingup.m`, `firmware/kendali/inti.h`
+**Estimated scope:** Medium (3 file)
 
 ---
 
@@ -199,15 +199,15 @@
 **Acceptance criteria:**
 - [ ] Firmware berhasil dikompilasi dan diunggah ke ESP32 tanpa error.
 - [ ] Loop sampling deterministik dengan pemantauan jitter (`dt_us`).
-- [ ] `parameter.h` dibuat oleh `ekspor_parameter.m` dari data alat (tidak diisi manual), dan ID-nya cocok di `kendali.py`.
-- [ ] Tersedia skrip Python (`tools/kendali.py`) untuk menyimpan CSV berstempel waktu (mode, pengukuran, estimasi, energi, `um`, `um_eff`, duty, dan `dt_us`) secara real-time tanpa membuat loop kontrol melambat.
+- [ ] `parameter.h` dibuat oleh `ekspor_parameter.m` dari data alat (tidak diisi manual), dan ID-nya cocok di `lab_kendali`.
+- [ ] Tersedia menu MATLAB (`matlab/lab_kendali.m`, dengan grafik real-time) untuk menyimpan CSV berstempel waktu (mode, pengukuran, estimasi, energi, `um`, `um_eff`, duty, dan `dt_us`) secara real-time tanpa membuat loop kontrol melambat.
 **Verification:**
 - [ ] Uji kering: batang miring ke +x ($\phi<0$) menghasilkan duty positif, dan sebaliknya. Ikuti `docs/panduan_kendali.md`.
 - [ ] Uji kering (motor off / catu 12V dilepas): menggerakkan cart & pendulum dengan tangan menunjukkan perubahan state dan estimasi observer yang wajar pada Serial/CSV logger, serta failsafe aktif saat melewati batas rel atau sudut.
 **Dependencies:** Checkpoint 3
 **Files likely touched:**
 - `firmware/kendali/kendali.ino`, `inti.h`, `parameter.h` (kerangka sudah dibuat, belum diuji di alat)
-- `tools/kendali.py`
+- `matlab/lab_kendali.m`
 - `matlab/ekspor_parameter.m`
 **Estimated scope:** Medium (5 files)
 

@@ -2,7 +2,7 @@ function ekspor_parameter(sesi, tujuan)
 % EKSPOR_PARAMETER  Tulis hasil ukur dan rancangan ke firmware kendali.
 %   ekspor_parameter('../data/2026-12-02_alat1')
 %
-% Perlu: konfig.json (lab.py), hasil/parameter.json (identifikasi), dan
+% Perlu: konfig.json (lab_kalibrasi), hasil/parameter.json (identifikasi), dan
 % hasil/rancangan.json (simulasi_swingup). Hasil: ../firmware/kendali/parameter.h
 %
 % Izin yang ditulis ke firmware:
@@ -27,7 +27,7 @@ konfig = jsondecode(fileread(fk));
 perlu = {'sx', 'st', 'sm', 'lim'};
 kurang = perlu(~isfield(konfig, perlu));
 if ~isempty(kurang)
-    error('konfig.json belum lengkap: %s. Selesaikan menu 1, 2, dan 6 lab.py.', strjoin(kurang, ', '));
+    error('konfig.json belum lengkap: %s. Selesaikan menu 1, 2, dan 6 lab_kalibrasi.', strjoin(kurang, ', '));
 end
 % Pastikan rancangan dibuat dari parameter dan batas rel sesi ini.
 A = jsondecode(fileread(fp));
@@ -51,7 +51,7 @@ bal = [H.C1.gangguan_maks, H.C2.gangguan_maks] > 0;
 swing = all(bal) && isfield(H, 'swingup') && isfield(H, 'skor_variasi') && ...
     H.skor_variasi == H.jumlah_variasi && H.C1.swingup_berhasil && H.C2.swingup_berhasil;
 if isempty(S)
-    S = struct('A', 0, 'kp', 0, 'lead', 0, 'tangkap', 0);
+    S = struct('A', 0, 'kp', 0, 'lead', 0, 'tangkap', 0, 'zona', 0);
 end
 
 [~, namaSesi] = fileparts(char(strip(string(sesi), 'right', '/')));
@@ -76,9 +76,13 @@ t{end+1} = sprintf('constexpr float DUTY_TERUJI = %s;      // duty tertinggi yan
 t{end+1} = sprintf('constexpr int DUTY_LEVEL = %d;      // resolusi PWM saat kalibrasi', P.duty_level);
 t{end+1} = sprintf('constexpr unsigned PWM_HZ = %d;      // frekuensi PWM saat kalibrasi', P.pwm_hz);
 t{end+1} = sprintf('constexpr unsigned TSTOP_MS = %d;', round(P.tstop_ms));
-t{end+1} = '// Model';
+Fz = pendulum.fisik(P);
+t{end+1} = sprintf(['// Model dua arah (pendulum.fisik): Mp = %.4f kg, Jp = %.3e kg m^2, ml = %.4f kg m, ' ...
+    'ku = %.3f N/duty, beq = %.3f N s/m.'], Fz.Mp, Fz.Jp, Fz.ml, Fz.ku, Fz.beq);
+t{end+1} = '// Firmware memakai model ini lewat AD/BD/K/L. Swing-up: C_KOPLING = ml/Jp, MU = ml/Mp (m), B_THETA, K_MOTOR, TAU.';
 t{end+1} = sprintf('constexpr float OMEGA = %s, C_KOPLING = %s, K_MOTOR = %s, TAU = %s;', ...
     num(P.omega), num(P.c), num(P.K), num(P.tau));
+t{end+1} = sprintf('constexpr float MU = %s, B_THETA = %s;', num(P.mu), num(P.b_theta));
 t{end+1} = sprintf('constexpr float UC_PLUS = %s, UC_MINUS = %s, UB_PLUS = %s, UB_MINUS = %s;', ...
     num(P.uc_plus), num(P.uc_minus), num(P.ub_plus), num(P.ub_minus));
 t{end+1} = sprintf('constexpr float RHO = %s, UM_MAKS = %s, V_MAKS = %s;', ...
@@ -89,8 +93,8 @@ t{end+1} = sprintf('constexpr float K[4] = %s;', baris(D.K));
 t{end+1} = sprintf('constexpr float AD[4][4] = %s;', matriks(D.Ad));
 t{end+1} = sprintf('constexpr float BD[4] = %s;', baris(D.Bd));
 t{end+1} = sprintf('constexpr float L[4][2] = %s;', matriks(D.L));
-t{end+1} = sprintf('constexpr float SW_A = %s, SW_KP = %s, SW_LEAD = %s, SW_TANGKAP = %s;', ...
-    num(S.A), num(S.kp), num(S.lead), num(S.tangkap));
+t{end+1} = sprintf('constexpr float SW_A = %s, SW_KP = %s, SW_LEAD = %s, SW_TANGKAP = %s, SW_ZONA = %s;', ...
+    num(S.A), num(S.kp), num(S.lead), num(S.tangkap), num(S.zona));
 t{end+1} = '}  // namespace par';
 
 if D.Ts ~= 0.01
@@ -113,7 +117,7 @@ fprintf('Balancing C1: %s, C2: %s | Swing-up: %s\n', izin(bal(1)), izin(bal(2)),
 if ~swing
     fprintf(2, 'Swing-up DIKUNCI: simulasi C1 dan C2 harus berhasil pada model nominal dan semua variasi.\n');
 end
-fprintf('Upload ulang firmware/kendali, lalu cocokkan ID di kendali.py.\n');
+fprintf('Upload ulang firmware/kendali, lalu cocokkan ID di lab_kendali.\n');
 end
 
 function s = num(v)

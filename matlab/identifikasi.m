@@ -1,5 +1,5 @@
 function P = identifikasi(folder)
-% IDENTIFIKASI  Hitung parameter pendulum dari data mentah satu sesi lab.py.
+% IDENTIFIKASI  Hitung parameter pendulum dari data mentah satu sesi lab_kalibrasi.
 %   P = identifikasi('../data/2026-12-02_alat1')
 %
 % Hasil: <folder>/hasil/parameter.json dan grafik model vs data.
@@ -10,6 +10,12 @@ function P = identifikasi(folder)
 %   d2theta = -w^2 sin(theta) - b dtheta - fp sign(dtheta) - c cos(theta) d2x
 %   dv      = (K (|u| - uc) - v)/tau   saat motor mendorong, u = duty (-1..1)
 % ub, uc = deadzone dalam duty. Duty diambil dari log (duty timer sebenarnya).
+%
+% Model yang dipakai untuk desain adalah model dua arah (Lagrange), lihat pendulum.fisik:
+% persamaan batang di atas sama persis dengan model itu (c = ml/Jp = w^2/g), dan persamaan
+% cart di atas sama dengan Mp*v' = ku*u - beq*v - Fk untuk ku = Mp*K/tau, beq = Mp/tau.
+% Karena itu nilai K, tau, uc dari data langsung diubah menjadi gaya setelah M, m, l diukur
+% (lab_kalibrasi menu 11).
 
 P = struct('g', 9.81);
 belum = {};
@@ -18,6 +24,7 @@ if ~isfolder(hasil), mkdir(hasil); end
 
 fprintf('\n===== IDENTIFIKASI: %s =====\n', folder);
 f = fullfile(folder, 'konfig.json');
+k = struct();
 if isfile(f)
     k = jsondecode(fileread(f));
     if all(isfield(k, {'duty_level', 'pwm_hz'}))
@@ -27,6 +34,7 @@ if isfile(f)
     end
 end
 if ~isfield(P, 'duty_level'), belum{end+1} = 'duty_level (menu 1)'; end
+[P, belum] = ukuran_fisik(P, belum, k);
 [P, belum] = skala(P, belum, folder);
 if ~all(isfield(P, {'m_per_count', 'rad_per_count', 'duty_level'}))
     fprintf(2, 'Data menu 1, 3, atau 4 belum lengkap. Analisis lain tidak bisa dilanjutkan.\n');
@@ -42,7 +50,51 @@ S = T(strcmp(T.uji, 'step'), :);
 [P, belum] = motor(P, belum, folder, S, hasil);
 [P, belum] = berhenti(P, belum, folder, S);
 [P, belum] = kopling(P, belum, folder, S, hasil);
+model_fisik(P);
 P = simpan(P, belum, hasil);
+end
+
+%% ======================= UKURAN FISIK (menu 11) =======================
+function [P, belum] = ukuran_fisik(P, belum, k)
+fprintf('\n--- Ukuran fisik (timbangan dan penggaris, menu 11) ---\n');
+nama = {'massa_cart_kg', 'M_cart', 'massa cart M'; 'massa_batang_kg', 'm_batang', 'massa batang m'; ...
+    'panjang_batang_m', 'L_batang', 'panjang batang dari poros L'; 'l_pm_m', 'l_pm', 'poros ke pusat massa l'};
+for i = 1:size(nama, 1)
+    if isfield(k, nama{i, 1})
+        P.(nama{i, 2}) = k.(nama{i, 1});
+        fprintf('%-30s = %.4f\n', nama{i, 3}, P.(nama{i, 2}));
+    elseif ~strcmp(nama{i, 2}, 'L_batang')   % L hanya pembanding, tidak wajib
+        belum{end+1} = sprintf('%s (menu 11)', nama{i, 2}); %#ok<AGROW>
+        fprintf('%-30s : BELUM DIUKUR (menu 11)\n', nama{i, 3});
+    end
+end
+end
+
+function model_fisik(P)
+% Tampilkan parameter model dua arah jika semua masukan sudah ada.
+fprintf('\n--- Model dua arah (pendulum.fisik) ---\n');
+try
+    F = pendulum.fisik(P);
+catch e
+    fprintf('Belum bisa dihitung: %s\n', e.message);
+    return
+end
+fprintf('Mp = M + m = %.4f kg (inersia rotor/pulley tidak terpisah, diuji lewat variasi)\n', F.Mp);
+fprintf('Jp = m g l / w^2 = %.3e kg m^2', F.Jp);
+if isfield(P, 'L_batang')
+    Jr = F.m*P.L_batang^2/3;
+    fprintf(' | batang seragam m L^2/3 = %.3e (selisih %.1f%%, pembanding saja)', Jr, 100*(F.Jp/Jr - 1));
+end
+fprintf('\nb_th = %.3e N m s, Tk = %.3e N m\n', F.b_th, F.Tk);
+fprintf('Arah +: ku = %.3f N/duty, beq = %.3f N s/m, Fk = %.3f N, deadzone driver %.3f duty\n', ...
+    F.ku_plus, F.beq_plus, F.Fk_plus, F.udz_plus);
+fprintf('Arah -: ku = %.3f N/duty, beq = %.3f N s/m, Fk = %.3f N, deadzone driver %.3f duty\n', ...
+    F.ku_minus, F.beq_minus, F.Fk_minus, F.udz_minus);
+fprintf('Coast: bx = %.3f N s/m, Fk_lepas = %.3f N\n', F.bx, F.Fk_lepas);
+if isfield(P, 'c_ukur')
+    fprintf('Kopling model ml/Jp = %.3f 1/m vs c ukur = %.3f 1/m (rasio %.3f)\n', F.c, P.c_ukur, P.c_ukur/F.c);
+end
+fprintf('Catatan: K, tau, uc diukur dengan batang menggantung, jadi reaksi batang ikut di data step.\n');
 end
 
 %% ======================= SKALA ENCODER =======================
@@ -87,7 +139,7 @@ end
 end
 
 function [k, sisa, pesan] = skala_cart(mm, cx)
-% Garis mm = k*cx + x0. Pemeriksaan yang sama ada di tools/lab.py (cek_skala_x).
+% Garis mm = k*cx + x0. Pemeriksaan yang sama ada di matlab/lab_kalibrasi.m (cek_skala_x).
 k = NaN; sisa = []; pesan = '';
 if any(~isfinite([mm; cx]))
     pesan = 'ada nilai yang kosong atau bukan angka';
@@ -113,7 +165,7 @@ function k = skala_sudut(D)
 % Setiap percobaan diperiksa sendiri; yang gagal tidak dihitung. k = [] jika belum ada yang layak.
 k = [];
 if ~ismember('percobaan', D.Properties.VariableNames)
-    % Format lama: lab.py selalu menulis 5 baris untuk setiap percobaan.
+    % Format lama: lab_kalibrasi selalu menulis 5 baris untuk setiap percobaan.
     D.percobaan = ceil((1:height(D))'/5);
     fprintf('Sudut: format lama, setiap 5 baris dibaca sebagai 1 percobaan\n');
 end
@@ -146,7 +198,7 @@ end
 end
 
 function [k, pesan] = cek_putaran(p, ct)
-% Pemeriksaan yang sama ada di tools/lab.py (cek_putaran). Samakan jika diubah.
+% Pemeriksaan yang sama ada di matlab/lab_kalibrasi.m (cek_putaran). Samakan jika diubah.
 TOL = 0.05;                             % batas error tiap langkah (putaran)
 k = NaN; pesan = '';
 if numel(p) ~= 5 || p(2) <= 0 || ~isequal(p(:)', [0 1 0 -1 0]*p(2))
@@ -250,9 +302,11 @@ P.c_teori = P.omega^2 / P.g;
 fprintf('HASIL: w = %.4f +/- %.4f rad/s (N=%d), periode sudut kecil %.4f s\n', ...
     P.omega, std(W(:,1)), size(W,1), 2*pi/P.omega);
 fprintf('       b = %.4f 1/s, fp = %.4f rad/s^2, c = w^2/g = %.4f 1/m\n', P.b_theta, P.fp_theta, P.c_teori);
-Lb = 0.32;  % panjang dari poros, dikonfirmasi tim
-fprintf('       Pembanding batang seragam %.2f m: T = %.4f s, selisih %.1f%% (bukan acuan)\n', ...
-    Lb, 2*pi*sqrt(2*Lb/(3*P.g)), 100*(sqrt(1.5*P.g/Lb)/P.omega - 1));
+if isfield(P, 'L_batang')   % panjang dari poros, hasil ukur menu 11
+    Lb = P.L_batang;
+    fprintf('       Pembanding batang seragam %.3f m: T = %.4f s, selisih %.1f%% (bukan acuan)\n', ...
+        Lb, 2*pi*sqrt(2*Lb/(3*P.g)), 100*(sqrt(1.5*P.g/Lb)/P.omega - 1));
+end
 f = fullfile(folder, 'titik_nol_sudut.csv');
 if isfile(f)
     n = rad2deg(readtable(f).ct * P.rad_per_count);

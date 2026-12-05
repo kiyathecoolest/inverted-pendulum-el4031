@@ -1,10 +1,11 @@
 #pragma once
 // ============================================================================
-// INTI KENDALI - tanpa kode Arduino, urutannya sama dengan simulasi_swingup.m
+// INTI KENDALI - tanpa kode Arduino, urutannya sama dengan matlab/+pendulum/simulasi.m
 //
 // theta = 0 menggantung, +/-pi tegak. phi = wrap(theta - pi) untuk balancing.
 // x = posisi cart dari tengah daerah aman (x - x_ref).
-// Jika rumus di sini diubah, ubah juga simulasi_swingup.m, lalu uji keduanya.
+// Jika rumus di sini diubah, ubah juga +pendulum/simulasi.m (swing-up: +pendulum/swingup.m),
+// lalu uji keduanya.
 // ============================================================================
 #include <math.h>
 #include "parameter.h"
@@ -97,7 +98,10 @@ struct Kendali {
     for (int i = 0; i < 4; i++) xh[i] = n[i];
   }
 
-  // Langkah 2b: swing-up. t = waktu sejak uji dimulai, skala = 0..1 untuk uji bertahap.
+  // Langkah 2b: swing-up (sama dengan matlab/+pendulum/swingup.m).
+  // t = waktu sejak uji dimulai, skala = 0..1 untuk uji bertahap.
+  // Target posisi dari energi -> percepatan cart yang diminta -> input motor yang
+  // menghasilkan percepatan itu pada model dua arah (gaya reaksi batang dikompensasi).
   void swingup(float t, float skala, float dutyCap) {
     const float A = par::SW_A * skala;
     float xr;
@@ -110,8 +114,13 @@ struct Kendali {
         tp += wp * par::SW_LEAD / 4;
       }
       xr = A * jepit(-3 * energi, -1, 1) * tanda(wp * cosf(tp));
+      if (fabsf(phi) < par::SW_ZONA) xr = 0;  // zona luncur dekat tegak
     }
-    um = par::SW_KP * (xr - x) / par::K_MOTOR;
+    const float u1 = jepit(par::SW_KP * (xr - x) / par::K_MOTOR, -par::UM_MAKS, par::UM_MAKS);
+    const float a = (par::K_MOTOR * u1 - vf) / par::TAU;
+    const float st = sinf(theta), ct = cosf(theta);
+    const float R = par::MU * (st * wf * wf + ct * (par::B_THETA * wf + par::OMEGA * par::OMEGA * st));
+    um = (par::TAU * (1 - par::MU * par::C_KOPLING * ct * ct) * a + vf - par::TAU * R) / par::K_MOTOR;
     terapkan(vf, dutyCap);
   }
 

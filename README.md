@@ -1,4 +1,4 @@
-# Swing-Up dan Balancing Inverted Pendulum (ESP32, Python, MATLAB)
+# Swing-Up dan Balancing Inverted Pendulum (ESP32, MATLAB)
 
 Tugas Besar EL4031 Sistem Kendali Multivariabel. Targetnya adalah mengayunkan pendulum dari posisi menggantung sampai tegak (**swing-up**), lalu menjaganya tetap seimbang (**balancing**) di rel yang pendek. Ada dua pengendali yang dibandingkan:
 
@@ -15,15 +15,20 @@ C1 dan C2 memakai swing-up yang sama. Rencana dan daftar tugas ada di [plan.md](
 |---|---|---|---|
 | `hardware/foto`, `wiring`, `datasheet` | Foto alat dan label, wiring aktual, datasheet | Phase 1 (Task 1–2) | Kosong |
 | `firmware/kalibrasi` | Uji komponen dan pengiriman data mentah | Phase 1 | Siap |
-| `tools/lab.py` | Menu dan pencatat uji kalibrasi | Phase 1 | Siap |
+| `matlab/lab_kalibrasi.m` | Menu uji kalibrasi + grafik real-time + pencatat CSV | Phase 1 | Siap; diuji dengan ESP32 tiruan, belum di alat |
+| `matlab/+alat/` | Komunikasi serial ESP32, grafik real-time, penyimpanan CSV (dipakai kedua menu) | Phase 1–4 | Siap |
 | `data/<sesi>/` | CSV mentah dan hasil olahan; dibuat otomatis per sesi | Phase 1–4 | Kosong |
 | `matlab/identifikasi.m` | Data CSV → parameter + validasi model | Phase 1 (Task 3) | Siap |
-| `matlab/` (skrip baru) | Analisis open-loop, perbandingan C1/C2, analisis eksperimen | Phase 2–4 | Dibuat saat phase-nya |
+| `matlab/` (skrip baru) | Analisis open-loop dan perbandingan C1/C2 | Phase 2–4 | Dibuat saat phase-nya |
+| `matlab/kontrol_digital.m` | Langkah CTMS *Digital Controller Design* dengan model proyek, termasuk cek loop ESP32 dan `parameter.h`. Petanya: [docs/ctms_ke_proyek.md](docs/ctms_ke_proyek.md) | Phase 2–4 | Siap |
+| `matlab/analisis_observer.m` | Controller 2: rank, pole, matriks orde 8, separation principle, error estimasi, kompromi pole vs noise | Phase 2 | Siap |
+| `matlab/uji_ketahanan.m` | C1, C2, dan swing-up pada semua variasi parameter | Phase 3 | Siap |
+| `matlab/analisis_eksperimen.m` | Log `lab_kendali` → tingkat keberhasilan, metrik C1 vs C2, simulasi vs eksperimen | Phase 4 | Siap |
 | `matlab/simulasi_swingup.m` | Rancangan C1/C2, swing-up, dan simulasi nonlinear | Phase 2–3 | Siap |
 | `matlab/ekspor_parameter.m` | Pemeriksaan hasil → `firmware/kendali/parameter.h` | Phase 3 | Siap |
-| `matlab/+pendulum/` | Fungsi bersama: model, rancangan, simulator | Semua | Siap |
+| `matlab/+pendulum/` | Fungsi bersama: model dua arah (`fisik.m`, `model_linear.m`), rancangan, simulator. Penurunan dan rujukan: [docs/model_dinamika.md](docs/model_dinamika.md) | Semua | Siap; swing-up dirancang ulang untuk model dua arah (`swingup.m`), belum diuji di alat |
 | `firmware/kendali` | Open-loop, balancing, swing-up, dan pengaman | Phase 4 | Siap; parameter masih kosong |
-| `tools/kendali.py` | Menu dan pencatat uji kendali | Phase 4 | Siap |
+| `matlab/lab_kendali.m` | Menu uji kendali + grafik real-time + pencatat CSV | Phase 4 | Siap; diuji dengan ESP32 tiruan, belum di alat |
 | `docs/` | Panduan kalibrasi dan kendali; dokumen desain berikutnya | Semua | Sebagian |
 | `report/main.tex` | Laporan IEEE dalam satu file, termasuk daftar pustaka; petunjuk ada di `report/README.md` | Phase 2–5 | Kerangka siap; hasil uji belum diisi |
 | `report/references` | File pendukung daftar pustaka | Phase 2–5 | Kosong |
@@ -63,16 +68,14 @@ Sinyal encoder ke ESP32 **tidak boleh lebih dari 3,3 V**. Ukur dulu sebelum meny
 
 > **Keselamatan:** siapkan pemutus daya motor fisik. Matikan daya motor saat upload, saat menyentuh cart, dan pada uji yang tidak memakai motor. Baca panduannya sebelum menyalakan motor.
 
-Pasang pyserial sekali saja. Semua perintah `python` dijalankan dari folder utama repo. Ganti `COM5` dan nama sesi sesuai kondisi kalian:
+Hanya perlu **MATLAB (R2019b atau lebih baru)** dan Arduino IDE; tidak ada Python. Semua perintah MATLAB dijalankan dari folder `matlab`. Ganti `COM5` dan nama sesi sesuai kondisi kalian (`serialportlist` menampilkan port yang ada). Tutup Serial Monitor Arduino dulu, karena port hanya bisa dipakai satu program.
 
-```powershell
-python -m pip install pyserial
-```
+Menu berjalan di Command Window. Selama setiap uji, jendela grafik menampilkan sinyal secara real-time (cart, sudut, kecepatan, duty, estimasi observer, energi) dan semua sampel disimpan ke CSV. Untuk berhenti: tombol **STOP** atau **SPASI** di jendela grafik, atau Ctrl+C. Pada uji kendali, tombol **G** menandai waktu gangguan.
 
 1. **Kalibrasi:** upload `firmware/kalibrasi`, lalu ikuti [docs/panduan_kalibrasi.md](docs/panduan_kalibrasi.md).
 
-   ```powershell
-   python tools/lab.py COM5 --sesi 2026-12-02_alat1
+   ```matlab
+   lab_kalibrasi('COM5', '2026-12-06_alat2');
    ```
 
 2. **Identifikasi, simulasi, dan ekspor:** jalankan dari folder `matlab`. Simulasi membutuhkan Control System Toolbox. Periksa semua grafik dan peringatan sebelum ekspor.
@@ -80,13 +83,22 @@ python -m pip install pyserial
    ```matlab
    identifikasi('../data/2026-12-02_alat1');
    simulasi_swingup('../data/2026-12-02_alat1/hasil/parameter.json');
+   kontrol_digital('../data/2026-12-02_alat1');        % langkah CTMS + bukti analitik
+   analisis_observer('../data/2026-12-02_alat1/hasil/parameter.json');
+   uji_ketahanan('../data/2026-12-02_alat1');
    ekspor_parameter('../data/2026-12-02_alat1');
    ```
 
 3. **Kendali:** upload `firmware/kendali`, cocokkan ID parameter, lalu ikuti [docs/panduan_kendali.md](docs/panduan_kendali.md).
 
-   ```powershell
-   python tools/kendali.py COM5 --sesi 2026-12-05_alat1
+   ```matlab
+   lab_kendali('COM5', '2026-12-05_alat1');
+   ```
+
+4. **Analisis eksperimen:** setelah setiap sesi kendali, dari folder `matlab`:
+
+   ```matlab
+   analisis_eksperimen('../data/2026-12-05_alat1');
    ```
 
 Untuk mencoba simulasi sebelum ada data, jalankan `simulasi_swingup('contoh')`. Semua angkanya **karangan**, jadi jangan dipakai untuk alat atau laporan.
@@ -106,13 +118,10 @@ Program yang sudah digantikan telah dihapus, tetapi masih tersedia di commit `38
 
 | Program lama | Pengganti |
 |---|---|
-| `kalibrasi_pendulum.ino` | `firmware/kalibrasi`, `tools/lab.py`, `matlab/identifikasi.m` |
+| `kalibrasi_pendulum.ino` | `firmware/kalibrasi`, `matlab/lab_kalibrasi.m`, `matlab/identifikasi.m` |
 | `pendulum_lqr_realtime.ino`, `PendulumLQR/` | `firmware/kendali` |
-| `monitor.py` | `tools/lab.py`, `tools/kendali.py` |
+| `monitor.py` | `matlab/lab_kalibrasi.m`, `matlab/lab_kendali.m` |
+| `tools/lab.py`, `tools/kendali.py` (Python, dihapus 5 Des 2026; ada di commit `4307b62`) | `matlab/lab_kalibrasi.m`, `matlab/lab_kendali.m`, `matlab/+alat/` |
 | `design_and_test.py`, `verify_in_matlab.m`, `perancangan_lqr.m`, `simulasi_closed_loop.m` | `matlab/simulasi_swingup.m`, `matlab/ekspor_parameter.m` |
 
-`simulasi_closed_loop.m` memakai model nonlinear **dua arah**, sedangkan simulasi baru memakai model satu arah. Jika data menunjukkan batang cukup memengaruhi gerak cart, rumus lama itu bisa dilihat lagi dengan:
-
-```powershell
-git show 38236bc:simulasi_closed_loop.m
-```
+Sejak 5 Des 2026 simulasi baru juga memakai model nonlinear **dua arah** (lihat [docs/model_dinamika.md](docs/model_dinamika.md)), tetapi parameternya dipetakan dari hasil identifikasi, bukan angka `simulasi_closed_loop.m` lama.

@@ -7,7 +7,7 @@ Pakai panduan ini **setelah** `docs/panduan_kalibrasi.md` selesai. Konvensinya s
 ```
 identifikasi.m ──► parameter.json ──► simulasi_swingup.m ──► rancangan.json
                                                                   │
-                    konfig.json (tanda & batas dari lab.py) ──────┤
+                    konfig.json (tanda & batas dari lab_kalibrasi) ──────┤
                                                                   ▼
                                      ekspor_parameter.m ──► firmware/kendali/parameter.h
 ```
@@ -17,7 +17,7 @@ identifikasi.m ──► parameter.json ──► simulasi_swingup.m ──► r
 | `firmware/kendali/kendali.ino` | Mode, pengaman, encoder, motor, dan komunikasi |
 | `firmware/kendali/inti.h` | Rumus C1, C2, swing-up, dan kompensasi deadzone |
 | `firmware/kendali/parameter.h` | Nilai dari MATLAB. **Jangan diubah dengan tangan** |
-| `tools/kendali.py` | Menu uji dan pencatat CSV |
+| `matlab/lab_kendali.m` | Menu uji dan pencatat CSV |
 | `matlab/ekspor_parameter.m` | Memeriksa hasil, lalu menulis `parameter.h` |
 
 Isi awal `parameter.h` adalah **kosong**, sehingga semua mode motor ditolak (`PARAMETER_KOSONG`).
@@ -42,7 +42,7 @@ ekspor_parameter('../data/2026-12-02_alat1');
 
 Jika swing-up terkunci, jangan ubah `SWINGUP` dengan tangan. Pilihannya: perbaiki mekanik agar rel aman lebih panjang, uji duty lebih tinggi secara bertahap di kalibrasi (duty kendali dibatasi sampai nilai tertinggi yang teruji **di kedua arah**), atau ubah rancangan, lalu ulangi simulasi.
 
-Setelah ekspor, **matikan daya motor**, upload `firmware/kendali/kendali.ino`, lalu pastikan ID di `kendali.py` sama dengan ID dari MATLAB.
+Setelah ekspor, **matikan daya motor**, upload `firmware/kendali/kendali.ino`, lalu pastikan ID di `lab_kendali` sama dengan ID dari MATLAB.
 
 ## 2. Cara kerja
 
@@ -85,9 +85,13 @@ Macet dan salah arah saat kendali hanya bisa dideteksi ketika duty jelas di atas
 
 ## 3. Urutan uji di alat
 
-```powershell
-python tools/kendali.py COM5 --sesi 2026-12-05_alat1
+Dari folder `matlab` di MATLAB:
+
+```matlab
+lab_kendali('COM5', '2026-12-05_alat1');
 ```
+
+Setiap uji membuka jendela grafik real-time: posisi cart (dan estimasi), sudut θ (garis ±180° = tegak), kecepatan cart dan sudut (dan estimasi), duty, serta energi swing-up. Baris status menampilkan mode firmware (ANGKAT, LEPAS, SWING, BALANCE, PASCA). Tombol **STOP** / **SPASI** = berhenti, **G** = tandai gangguan; jendela grafik harus aktif. Semua sampel disimpan ke CSV, walaupun grafik hanya menampilkan 10 detik terakhir.
 
 Titik nol dan pengecekan **hilang setiap ESP32 reset**. Jika itu terjadi, ulangi menu 1 dan 2, lalu atur lagi CAP dan AMP. Karena REFX menjadi dasar semua batas, dorong cart ke ujung A dengan cara yang **sama seperti saat kalibrasi**.
 
@@ -155,4 +159,4 @@ Semua percobaan masuk ke `data/<sesi>/kendali/indeks.csv`, **termasuk yang gagal
 
 **Belum diuji:** alat asli, USB/serial asli, waktu eksekusi ESP32, noise listrik, dan mekanik sebenarnya. Model alat tiruan serupa dengan model rancangan, jadi hasilnya **bukan bukti performa alat**.
 
-Jika rumus di `inti.h` diubah, ubah juga `simulasi_swingup.m`, lalu jalankan lagi simulasi dan uji kering.
+Jika rumus di `inti.h` diubah, ubah juga `matlab/+pendulum/simulasi.m` (swing-up: `matlab/+pendulum/swingup.m`), lalu jalankan lagi simulasi dan uji kering. Hukum swing-up yang baru (5 Des 2026) sudah dibandingkan langsung: `inti.h` yang dikompilasi g++ dan `pendulum.swingup` memberi input motor yang sama (selisih maks 3e-7 pada 500 keadaan acak). Uji kering dengan alat tiruan belum diulang untuk hukum baru ini.
