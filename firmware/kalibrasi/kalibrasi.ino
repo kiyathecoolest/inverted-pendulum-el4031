@@ -21,7 +21,7 @@
 //   O,... berhasil   R,... ditolak
 //
 // PERINTAH UJI OTOMATIS (dipakai matlab/auto_kalibrasi.m)
-//   LIMS                         batas sementara 0..sangat jauh (ujung B belum diketahui)
+//   LIMS                         batas sementara sangat jauh di kedua sisi (ujung rel belum diketahui)
 //   CARI arah duty ms persen     jalan pelan sampai cart melambat (BERAT) atau MACET, lalu direm. persen 0 = hanya MACET.
 //                                MACET_AWAL = macet sebelum bergerak 100 count (duty kurang)
 //   KE tujuan duty ms            pindah ke posisi tujuan (count), lalu direm (SAMPAI)
@@ -36,9 +36,9 @@ enum Mode { IDLE, REC, DIRT, DZ, STEP, CARI, KE, PUMP };
 enum Fase { PRA = 0, GERAK = 1, PASCA = 2 };
 
 // ---------------- Pin (sama dengan program lama) ----------------
-constexpr int ENCA1 = 33, ENCA2 = 32;        // encoder sudut batang
-constexpr int ENCB1 = 39, ENCB2 = 36;        // encoder cart (tanpa pull-up internal)
-constexpr int ENA = 25, IN1 = 26, IN2 = 27;  // L298N
+constexpr int ENCA1 = 25, ENCA2 = 26;        // encoder sudut batang
+constexpr int ENCB1 = 32, ENCB2 = 33;        // encoder cart (tanpa pull-up internal)
+constexpr int ENA = 18, IN1 = 21, IN2 = 19;  // L298N
 
 // ---------------- Pengaturan uji ----------------
 constexpr uint32_t BAUD = 921600;
@@ -47,7 +47,7 @@ constexpr uint32_t TS_US = 2000;             // sampling 500 Hz
 constexpr uint32_t PWM_HZ = 1000;
 constexpr uint8_t PWM_BITS = 8;
 constexpr int DUTY_LEVEL = 1 << PWM_BITS;    // jumlah tingkat duty
-constexpr int VERSI = 4;                     // naikkan jika perintah berubah; auto_kalibrasi.m memeriksanya
+constexpr int VERSI = 5;                     // naikkan jika perintah berubah; auto_kalibrasi.m memeriksanya
 
 constexpr uint32_t HEARTBEAT_MS = 500;       // laptop diam selama ini -> motor berhenti (MATLAB bisa tertahan ~200 ms)
 constexpr uint32_t TELAT_US = 20000;         // loop terlambat selama ini -> motor berhenti
@@ -324,8 +324,7 @@ void langkahUji(uint32_t now) {
   bool macet = now - tAcuanUs >= macetMs * 1000;
 
   if (mode == CARI) {
-    // Jalan pelan ke satu arah sampai cart melambat (daerah berat) atau macet.
-    // Cart direm SEBELUM ujung fisik, karena di ujung cart bisa terjepit.
+    // Jalan ke satu arah sampai cart macet (ujung rel / pembatas hardware) atau, jika persen > 0, melambat.
     // Macet sebelum sempat bergerak jauh = duty kurang (bukan ujung rel); laptop akan menaikkan duty.
     if (macet) { akhiriGerak(arah * geser < GESER_MIN ? "MACET_AWAL" : "MACET", true); return; }
     float f = ramp ? (float)msFase / RAMP_MS : 1.0f;
@@ -440,9 +439,9 @@ void perintah(char* s) {
     if (a < 0 || b2 - a < 4 * DIR_COUNT) { tolak("LIM"); return; }
     limMin = a; limMax = b2; limOK = true; limSementara = false;
     ok("LIM");
-  } else if (!strcmp(s, "LIMS")) {  // batas sementara: ujung A = 0, ujung B belum diketahui
+  } else if (!strcmp(s, "LIMS")) {  // batas sementara: kedua ujung dicari dengan menabrak pembatas hardware
     if (!refOK) { tolak("BELUM_REFX"); return; }
-    limMin = 0; limMax = LIM_SEMENTARA; limOK = true; limSementara = true;
+    limMin = -LIM_SEMENTARA; limMax = LIM_SEMENTARA; limOK = true; limSementara = true;
     ok("LIMS");
   } else if (!strncmp(s, "CAP ", 4)) {
     char* akhir;

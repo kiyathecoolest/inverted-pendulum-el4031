@@ -22,11 +22,11 @@ function auto_kalibrasi(port, sesi)
 C.CAP = 0.47;            % duty maksimum awal (sama dengan bawaan firmware)
 C.CAP_MAKS = 0.70;       % CAP boleh dinaikkan sampai sini, dengan persetujuan, jika cart tidak bergerak
 C.TSTOP_MS = 150;        % perkiraan waktu berhenti (bawaan firmware); identifikasi memberi saran
-C.MARGIN = 0.05;         % batas aman = 5% panjang daerah ringan ke dalam dari tiap ujungnya
+C.MARGIN = 0.05;         % batas aman = 5% panjang rel ke dalam dari tiap ujung (titik macet di pembatas)
 C.BERAT_PERSEN = 0;      % 0 = CARI hanya berhenti saat cart diam (kecepatan 0). 10-90 = juga saat melambat
-C.TAMBAH_DUTY = 0.10;    % duty CARI/KE per arah = u_b arah itu + nilai ini (dekat u_b cart tersendat)
-C.UB_NAIK_REL = 0.10;    % ujung daerah aman: u_b lokal > u_b tengah + nilai ini, atau tidak bergerak sampai CAP
-C.MAKS_LANGKAH_REL = 25; % batas jumlah berhenti+uji gesekan per arah
+C.TAMBAH_DUTY = 0.10;    % duty KE (pindah posisi) per arah = u_b arah itu + nilai ini (dekat u_b cart tersendat)
+C.DUTY_REL = 1.0;        % duty pencarian ujung rel: penuh, karena ujung rel punya pembatas hardware
+C.MAKS_LANGKAH_REL = 3;  % ulangan CARI (masing-masing maks 20 s) jika cart belum macet
 C.N_DZ = 3;              % ulangan deadzone per arah
 C.DZ_POSISI = 5;         % jumlah posisi uji deadzone di dalam daerah aman (gesekan berubah sepanjang rel)
 C.DZ_ULANG_POSISI = 2;   % ulangan per posisi per arah
@@ -37,6 +37,9 @@ C.HENTI_STEP = {'R', 'R', 'L'};  % per duty per arah: 2x direm, 1x dilepas (untu
 C.AMP_DEG = 12;          % amplitudo ayunan bebas
 C.N_AYUN = 3;
 C.REKAM_AYUN_S = 20;
+C.GRAFIK_LANGSUNG = true; % grafik real-time selama uji; false = grafik digambar sesudah tiap uji
+C.GAMBAR_MAKS_S = 0.30;  % grafik live hanya jika jeda loop saat menggambar <= ini (diukur sebelum motor menyala)
+C.JEDA_HB_TURUN_S = 0.35;% jeda heartbeat > ini di satu uji -> sisa uji pakai grafik sesudah uji (firmware: 500 ms)
 
 if nargin < 1, port = ''; end
 if nargin < 2 || isempty(sesi), sesi = [char(datetime('now', 'Format', 'yyyy-MM-dd')) '_auto']; end
@@ -59,7 +62,7 @@ for coba = 1:4
         pause(1);
     end
 end
-VERSI_FIRMWARE = 4;       % sama dengan VERSI di firmware/kalibrasi/kalibrasi.ino
+VERSI_FIRMWARE = 5;       % sama dengan VERSI di firmware/kalibrasi/kalibrasi.ino
 if numel(info) < 4 || str2double(info{4}) ~= VERSI_FIRMWARE
     if numel(info) < 4, ada = 'lama (tanpa nomor versi)'; else, ada = ['versi ' info{4}]; end
     fprintf(2, ['Firmware kalibrasi di ESP32 %s, program ini butuh versi %d.\n' ...
@@ -81,6 +84,7 @@ kpr = skala_sudut(a, S);
 nol_cart(a);
 
 disp(newline + "================ BAGIAN 2: OTOMATIS, DAYA MOTOR MENYALA ================");
+siapkan_grafik(a, C);
 disp('Cart harus di sekitar tengah rel dan batang menggantung diam.');
 if ~alat.siap_motor(a), disp('Dibatalkan.'); return; end
 try
@@ -266,8 +270,8 @@ fprintf('  u_b arah +: %s | arah -: %s\n', mat2str(U{1}, 3), mat2str(U{2}, 3));
 end
 
 function D = duty_gerak(a, C, ub)
-% Duty untuk CARI/KE per arah: [arah +, arah -] = u_b arah itu + C.TAMBAH_DUTY.
-% Dekat u_b cart bergerak tersendat, jadi pencarian rel dan perpindahan butuh sisa duty.
+% Duty untuk KE (pindah posisi) per arah: [arah +, arah -] = u_b arah itu + C.TAMBAH_DUTY.
+% Dekat u_b cart bergerak tersendat, jadi perpindahan butuh sisa duty.
 D = ub + C.TAMBAH_DUTY;
 while max(D) > a.status().cap + 1e-6
     fprintf(2, '  Duty gerak %s butuh CAP lebih tinggi.\n', mat2str(D, 3));
@@ -283,33 +287,30 @@ D = min(D, cap);
 fprintf('  Duty gerak: arah + %.3f, arah - %.3f\n', D);
 end
 
-function [lim, D] = rel_otomatis(a, S, C, D, ub)
-disp(newline + "[3] BATAS REL AMAN - cart berjalan pelan ke A, ke B, lalu ke A lagi");
-disp('  Cart jalan sampai berhenti sendiri (kecepatan 0). Di titik itu duty dinaikkan sampai CAP:');
-disp('  bergerak = hanya titik seret, lanjut; tidak bergerak = ujung, lalu cart kembali ke tengah.');
-fprintf('  Juga ujung jika duty mulai gerak di titik itu > u_b tengah + %.2f.\n', C.UB_NAIK_REL);
+function [lim, D] = rel_otomatis(a, S, C, D, ~)
+disp(newline + "[3] BATAS REL - cart berjalan dengan duty penuh ke A, ke B, lalu ke A lagi");
+fprintf('  Duty %.2f sampai cart macet di pembatas hardware ujung rel, lalu kembali ke tengah.\n', C.DUTY_REL);
 lim = [];
+capLama = a.status().cap;
+if C.DUTY_REL > capLama + 1e-6, a.tanya(sprintf('CAP %.4f', C.DUTY_REL)); end
+kembali = onCleanup(@() cap_kembali(a, capLama));   % CAP dikembalikan, juga jika ada error
 urut = [-1 1 -1];
 batas = zeros(1, 3);
-peta = zeros(0, 3);                 % [posisi, arah, u_b lokal (NaN = tidak bergerak sampai CAP)]
 tengah = a.posisi();                % posisi awal (sekitar tengah) sebelum ujung B diketahui
 for i = 1:3
-    [batas(i), D, p] = cari_ujung(a, S, C, urut(i), D, ub);
-    peta = [peta; p]; %#ok<AGROW>
-    fprintf('  %s: ujung daerah aman di %d count\n', nama_ujung(urut(i)), batas(i));
-    % Langsung kembali ke tengah: cart tidak dibiarkan menekan ujung (bisa terjepit).
+    batas(i) = cari_ujung(a, S, C, urut(i));
+    fprintf('  %s: cart macet di %d count\n', nama_ujung(urut(i)), batas(i));
+    % Langsung kembali ke tengah: cart tidak dibiarkan menekan ujung.
     if i >= 2, tengah = round((batas(1) + batas(2))/2); end
     pause(0.3);
     ke(a, tengah, D);
     pause(0.3);
 end
-if ~isempty(peta)
-    S.titik('gesekan_rel', {'cx', 'arah', 'ub_lokal'}, num2cell(peta));
-end
+clear kembali
 A = max(batas([1 3])); B = batas(2);
 panjang = B - A;
-fprintf('  Pengulangan ujung A: %d dan %d count (selisih %d). Selisih besar = slip/count hilang.\n', ...
-    batas(1), batas(3), batas(3) - batas(1));
+fprintf(['  Ujung A: %d dan %d count (titik nol tangan = 0). Selisih besar = slip/count hilang\n' ...
+    '  atau pembatas berhenti di tempat berbeda.\n'], batas(1), batas(3));
 lim = round([A + C.MARGIN*panjang, B - C.MARGIN*panjang]);
 if lim(2) - lim(1) < 200
     error('auto:Gagal', 'daerah aman terlalu pendek (%d count)', lim(2) - lim(1));
@@ -318,7 +319,14 @@ a.tanya(sprintf('LIM %d %d', lim(1), lim(2)));
 S.titik('rel', {'nama', 'cx'}, {'berat_A', batas(1); 'berat_B', batas(2); 'berat_A_ulang', batas(3); ...
     'aman_A', lim(1); 'aman_B', lim(2)});
 S.simpanKonfig('lim', lim);
-fprintf('  Batas aman: %d .. %d count (margin %.0f%% dari daerah ringan di tiap sisi)\n', lim, 100*C.MARGIN);
+fprintf('  Batas aman: %d .. %d count (margin %.0f%% panjang rel dari tiap ujung)\n', lim, 100*C.MARGIN);
+end
+
+function cap_kembali(a, cap)
+try
+    a.tanya(sprintf('CAP %.4f', cap));
+catch
+end
 end
 
 function deadzone_posisi(a, S, C, lim, D, ub)
@@ -373,46 +381,19 @@ j = find(arah*(Dd(:, 4) - Dd(1, 4)) >= 12, 1);
 u = abs(Dd(max(j - 1, 1), 6));
 end
 
-function [ujung, D, peta] = cari_ujung(a, S, C, arah, D, ub)
-% Jalan ke satu arah sampai cart berhenti sendiri (kecepatan 0; C.BERAT_PERSEN = 0). Di titik itu
-% uji DZ: duty dinaikkan pelan sampai CAP. Bergerak dengan u_b lokal yang wajar -> lanjut;
-% tidak bergerak sampai CAP (atau u_b lokal terlalu tinggi) -> ujung daerah aman.
-k = (arah < 0) + 1;
-peta = zeros(0, 3);
-ujung = [];
+function ujung = cari_ujung(a, S, C, arah)
+% Jalan ke satu arah dengan C.DUTY_REL sampai cart macet (kecepatan 0 selama 300 ms).
+% Ujung rel punya pembatas hardware yang menghentikan cart, jadi macet = ujung.
 for langkah = 1:C.MAKS_LANGKAH_REL
-    h = uji(a, sprintf('CARI %d %.4f 20000 %d', arah, D(k), C.BERAT_PERSEN), 35);
-    S.simpanUji(h, 'rel', arah, D(k));
-    if h.stop || ~any(strcmp(h.alasan, [alat.Sesi.alasanValid('rel'), {'MACET_AWAL', 'WAKTU_HABIS'}]))
+    h = uji(a, sprintf('CARI %d %.4f 20000 %d', arah, C.DUTY_REL, C.BERAT_PERSEN), 35);
+    S.simpanUji(h, 'rel', arah, C.DUTY_REL);
+    if h.stop || ~any(strcmp(h.alasan, alat.Sesi.alasanValid('rel')))
         error('auto:Gagal', 'pencarian rel berhenti: %s', h.alasan);
     end
-    [cx, ~] = a.posisi();
-    if strcmp(h.alasan, 'BATAS_PREDIKSI')       % sisi A: sudah dekat ujung fisik (count 0)
-        ujung = cx; return
-    end
-    if strcmp(h.alasan, 'WAKTU_HABIS'), continue; end
-    % Uji gesekan lokal: duty naik pelan sampai CAP.
-    hd = uji(a, sprintf('DZ %d', arah), 20);
-    S.simpanUji(hd, 'dz_rel', arah);
-    if strcmp(hd.alasan, 'TIDAK_BERGERAK')
-        peta(end+1, :) = [cx, arah, NaN]; %#ok<AGROW>
-        fprintf('    %d count: tidak bergerak sampai CAP -> ujung\n', cx);
-        ujung = cx; return
-    end
-    if ~strcmp(hd.alasan, 'BERGERAK')
-        error('auto:Gagal', 'uji gesekan lokal berhenti: %s', hd.alasan);
-    end
-    ubl = ub_uji(hd, arah);
-    peta(end+1, :) = [cx, arah, ubl]; %#ok<AGROW>
-    fprintf('    %d count: u_b lokal %.3f (tengah %.3f)\n', cx, ubl, ub(k));
-    if ubl > ub(k) + C.UB_NAIK_REL
-        ujung = cx; return                      % gesekan jauh di atas nilai tengah: daerah berat
-    end
-    % Gesekan masih wajar: lanjut dengan duty yang cukup untuk titik ini.
-    D(k) = min(a.status().cap, max(D(k), ubl + C.TAMBAH_DUTY));
+    [ujung, ~] = a.posisi();
+    if ~strcmp(h.alasan, 'WAKTU_HABIS'), return; end
 end
-ujung = a.posisi();
-fprintf(2, '  Batas langkah tercapai (%d); posisi sekarang dipakai sebagai ujung.\n', C.MAKS_LANGKAH_REL);
+fprintf(2, '  Cart belum macet setelah %d x 20 s; posisi sekarang dipakai sebagai ujung.\n', C.MAKS_LANGKAH_REL);
 end
 
 function ok = tanda_theta(a, S, ~, lim, D, u)
@@ -501,8 +482,14 @@ end
 %% ======================= ALAT BANTU =======================
 function h = uji(a, perintah, batasS)
 o = alat.panel_kalibrasi();
-o.langsung = false;    % grafik digambar sesudah tiap uji agar heartbeat tidak telat
+g = mode_grafik();
+o.langsung = ~isempty(g) && g.live;   % false: grafik digambar sesudah uji agar heartbeat tidak telat
 h = a.uji(perintah, batasS, true, o);
+if o.langsung && a.jedaHbMaks > g.batas
+    mode_grafik(false, g.batas);
+    fprintf(2, ['  Jeda heartbeat %.0f ms > %.0f ms: grafik live DIMATIKAN untuk sisa kalibrasi\n' ...
+        '  (grafik digambar sesudah tiap uji).\n'], 1e3*a.jedaHbMaks, 1e3*g.batas);
+end
 if strcmp(h.alasan, 'TANPA_AKHIR')
     % Data berhenti di tengah uji: biasanya ESP32 ter-reset saat motor menyala.
     boot = a.boot;
@@ -573,4 +560,30 @@ end
 
 function n = nama_ujung(arah)
 if arah < 0, n = 'ke A'; else, n = 'ke B'; end
+end
+
+function siapkan_grafik(a, C)
+% Grafik live hanya jika laptop cukup cepat menggambar; diukur tanpa motor.
+live = C.GRAFIK_LANGSUNG;
+if live
+    a.ukurGambar(alat.panel_kalibrasi(), 1);      % pemanasan: jendela pertama MATLAB selalu lambat
+    w = a.ukurGambar(alat.panel_kalibrasi(), 3);
+    if w > C.GAMBAR_MAKS_S
+        fprintf(2, ['Grafik live terlalu lambat di laptop ini (jeda %.0f ms saat menggambar, batas %.0f ms).\n' ...
+            'Grafik digambar sesudah tiap uji supaya heartbeat tidak telat.\n'], 1e3*w, 1e3*C.GAMBAR_MAKS_S);
+        live = false;
+    else
+        fprintf('Grafik live aktif (jeda terlama %.0f ms saat menggambar, batas %.0f ms).\n', 1e3*w, 1e3*C.GAMBAR_MAKS_S);
+    end
+else
+    disp('Grafik live dimatikan (C.GRAFIK_LANGSUNG = false): grafik digambar sesudah tiap uji.');
+end
+mode_grafik(live, C.JEDA_HB_TURUN_S);
+end
+
+function g = mode_grafik(live, batas)
+% Simpan mode grafik selama satu kali auto_kalibrasi (dipakai fungsi uji).
+persistent s
+if nargin >= 1, s = struct('live', live, 'batas', batas); end
+g = s;
 end

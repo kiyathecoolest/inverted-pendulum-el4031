@@ -36,7 +36,10 @@ classdef Alat < handle
         bolehTanda = false
         detakAktif = false    % uji motor: heartbeat wajib dikirim
         tHb = []              % waktu heartbeat terakhir (tic)
-        jedaHbMaks = 0        % jeda heartbeat terpanjang di uji terakhir (s), untuk diagnosis
+    end
+
+    properties (SetAccess = protected)
+        jedaHbMaks = 0        % jeda heartbeat terpanjang di uji terakhir (s)
     end
 
     methods
@@ -257,9 +260,10 @@ classdef Alat < handle
                 end
             end
             obj.detakAktif = false;
-            if motor && obj.jedaHbMaks > 0.2
-                fprintf(2, '  ! Jeda heartbeat terpanjang %.0f ms (firmware berhenti di 500 ms kalibrasi / 300 ms kendali). Tutup program lain.\n', ...
-                    1e3*obj.jedaHbMaks);
+            if strcmp(obj.jenis, 'kalibrasi'), batasHb = 0.5; else, batasHb = 0.3; end  % batas firmware
+            if motor && obj.jedaHbMaks > 0.7*batasHb
+                fprintf(2, '  ! Jeda heartbeat terpanjang %.0f ms (firmware berhenti di %.0f ms). Tutup program lain.\n', ...
+                    1e3*obj.jedaHbMaks, 1e3*batasHb);
             end
             data = data(1:nData, :);
             obj.gambar(G, o, data, nGambar, nData);
@@ -296,6 +300,39 @@ classdef Alat < handle
                 obj.tHb = tic;
                 obj.jedaHbMaks = max(obj.jedaHbMaks, j);
             end
+        end
+
+        function w = ukurGambar(obj, o, detik)
+            % Jeda terlama (s) dalam loop yang sama dengan uji(), dengan grafik live dan data
+            % buatan, tanpa motor. Jeda ini sama dengan keterlambatan heartbeat saat uji motor.
+            % (Waktu satu panggilan gambar saja terlalu kecil: render terjadi di drawnow/pause berikutnya.)
+            if nargin < 3, detik = 4; end
+            G = obj.bukaGrafik(o, 'uji kecepatan grafik (motor tidak menyala)');
+            n = round(detik*o.laju);
+            tt = (0:n-1)'/o.laju;
+            data = zeros(n, o.nKolom);
+            data(:, 2) = 1e6*tt;
+            data(:, 3:end) = round(1000*sin(2*pi*tt*(1:o.nKolom-2)/3));
+            nGambar = 0;
+            jedaGambar = alat.Alat.GAMBAR_S;
+            w = 0;
+            mulai = false;
+            tGambar = tic; t0 = tic; tLalu = tic;
+            while toc(t0) < detik
+                nData = min(n, round(toc(t0)*o.laju));
+                if mulai, w = max(w, toc(tLalu)); end   % putaran pertama termasuk menyiapkan jendela
+                tLalu = tic;
+                if toc(tGambar) > jedaGambar && nData > nGambar
+                    tg = tic;
+                    nGambar = obj.gambar(G, o, data, nGambar, nData);
+                    jedaGambar = max(alat.Alat.GAMBAR_S, 4*toc(tg));
+                    tGambar = tic;
+                    mulai = true;
+                else
+                    alat.Alat.tidur();
+                end
+            end
+            obj.tutupGrafik(G, sprintf('Uji kecepatan grafik: jeda terlama %.0f ms', 1e3*w));
         end
     end
 

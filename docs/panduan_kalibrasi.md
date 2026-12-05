@@ -24,7 +24,7 @@ auto_kalibrasi('COM5', '2026-12-06_alat2');   % pakai nama sesi BARU setiap kali
 |---|---|---|
 | 1. Arah motor | Uji DIR kedua arah, tanda motor dibalik lewat program jika perlu | Menu 6 |
 | 2. Deadzone $u_b$ | 3 kali per arah di tengah rel (dipakai untuk duty gerak saat mencari batas rel) | Menu 7 |
-| 3. **Batas rel aman** | Cart berjalan pelan ke A, ke B, lalu ke A lagi (duty per arah = $u_b$ arah itu + 0,10), **sampai berhenti sendiri (kecepatan 0)**. Di titik itu duty dinaikkan pelan sampai CAP: jika cart bergerak dan $u_b$ lokal ≤ $u_b$ tengah + 0,10, itu hanya titik seret dan pencarian lanjut; jika tidak bergerak sampai CAP (atau $u_b$ lokal lebih tinggi), titik itu menjadi ujung daerah aman dan **cart langsung kembali ke tengah** supaya tidak terjepit. Batas aman = 5% ke dalam dari tiap ujung. Peta gesekan disimpan di `titik_gesekan_rel.csv`. Dua kali ke A juga memeriksa count yang hilang | Menu 2 dan 10 |
+| 3. **Batas rel aman** | Cart berjalan dengan **duty 1** (CAP dinaikkan sementara ke 1 hanya untuk langkah ini, lalu dikembalikan) ke A, ke B, lalu ke A lagi, **sampai macet di pembatas hardware** ujung rel (diam 300 ms). Setelah tiap ujung, cart langsung kembali ke tengah dengan duty gerak biasa. Batas aman = 5% panjang rel ke dalam dari tiap ujung. Dua kali ke A juga memeriksa count yang hilang (bandingkan dengan titik nol tangan = 0). **Anggapan:** pembatas hardware menghentikan cart di ujung tetapi motor masih bisa menarik cart menjauh dari ujung | Menu 2 dan 10 |
 | 3b. Deadzone sepanjang rel | Uji $u_b$ di 5 posisi merata di daerah aman (terluar ±5% atau minimal 120 count ke dalam dari batas aman), 2 ulangan per arah. Gesekan biasanya lebih berat ke ujung, jadi nilai tengah saja bisa terlalu kecil. Hasil per posisi di `titik_deadzone_posisi.csv`; `identifikasi` memberi `ub_plus/ub_minus` (rata-rata posisi), `ub_maks_*` (titik terberat), dan `ub_poli_*` jika terbukti bergantung posisi. Jika ada titik yang tidak bergerak sampai CAP, daerah aman perlu dipersempit (`C.MARGIN`) | Menu 7 |
 | 4. Tanda θ | Cart didorong singkat ke +x dan −x. Batang harus tertinggal ke arah sebaliknya; jika tidak, tanda θ dibalik lewat program | Menu 1 dan bagian 4.8 |
 | 5. Uji step | 2 tingkat duty × 2 arah × (2 direm + 1 dilepas). Cart dipindah otomatis ke posisi awal dan menunggu batang diam | Menu 8 |
@@ -32,13 +32,15 @@ auto_kalibrasi('COM5', '2026-12-06_alat2');   % pakai nama sesi BARU setiap kali
 
 Setelah itu `identifikasi` dijalankan otomatis.
 
+**Grafik real-time.** Sebelum bagian 2, jendela grafik terbuka sekitar 4 detik dengan data buatan (motor belum menyala) untuk mengukur apakah laptop cukup cepat. Jika cukup, grafik tampil live selama uji. Jika tidak, atau jika heartbeat mulai telat di tengah kalibrasi, grafik digambar sesudah tiap uji dan program menuliskan alasannya.
+
 **Skala cart tanpa penggaris dan tanpa data pulley.** Untuk benda kaku yang berayun pada poros, $c=ml/J_p=\omega^2/g$ (persis). $\omega$ diukur dari **periode** ayunan, jadi tidak bergantung pada skala apa pun. Uji step memberi $c$ dalam rad/count cart, sehingga
 
 $$k_x\;[\text{m/count}]=\frac{c\;[\text{rad/count}]}{\omega^2/g\;[\text{rad/m}]}$$
 
 Konsekuensinya, $c$ tidak lagi bisa dipakai untuk memeriksa skala (dia sudah dipakai untuk menghitungnya), tetapi **tandanya** tetap diperiksa. Jika ingin pemeriksa terpisah, jalankan menu 3 `lab_kalibrasi` di sesi yang sama: data penggaris otomatis dipakai dan $c$ kembali menjadi pemeriksa.
 
-**Nilai yang ditetapkan tim** (bagian atas `auto_kalibrasi.m`, bukan hasil ukur): CAP 0,47 (boleh naik sampai 0,70 dengan persetujuan jika cart tidak bergerak), TSTOP 150 ms, margin rel 5%, berhenti hanya saat kecepatan 0 (`BERAT_PERSEN = 0`), duty gerak = $u_b$ + 0,10 per arah, kenaikan $u_b$ lokal maksimum 0,10, deadzone 5 posisi × 2 ulangan, level step, amplitudo ayunan 12°. Ubah di sana jika perlu.
+**Nilai yang ditetapkan tim** (bagian atas `auto_kalibrasi.m`, bukan hasil ukur): CAP 0,47 (boleh naik sampai 0,70 dengan persetujuan jika cart tidak bergerak), TSTOP 150 ms, margin rel 5%, duty pencarian ujung rel 1 (`DUTY_REL`), duty pindah posisi = $u_b$ + 0,10 per arah, deadzone 5 posisi × 2 ulangan, level step, amplitudo ayunan 12°. Ubah di sana jika perlu.
 
 **Jika berhenti di tengah:** pesan merah menjelaskan penyebabnya. Data yang sudah direkam tetap tersimpan. Perbaiki penyebabnya, lalu ulangi di **sesi baru**. Untuk mengulang satu uji saja, menu lama di bawah (`lab_kalibrasi`) tetap bisa dipakai.
 
@@ -107,7 +109,7 @@ Pengaman di firmware:
 | Cart akan melewati batas A **atau** B menurut posisi, kecepatan, dan TSTOP | Motor direm (`BATAS_PREDIKSI`) |
 | Cart bergerak ke arah yang salah | Direm; uji motor terkunci sampai menu 6 diulang |
 | Uji step: count tidak berubah cukup selama 150 ms | Direm (`MACET`) |
-| Laptop tidak mengirim heartbeat selama 500 ms | Direm (`HEARTBEAT_PUTUS`). Selama uji motor, grafik baru digambar sesudah uji supaya heartbeat tidak telat |
+| Laptop tidak mengirim heartbeat selama 500 ms | Direm (`HEARTBEAT_PUTUS`). `auto_kalibrasi` memakai grafik live hanya jika uji kecepatan grafik (tanpa motor, sebelum bagian 2) memberi jeda ≤ 300 ms; jika satu uji motor memberi jeda > 350 ms, sisa uji memakai grafik yang digambar sesudah uji. `C.GRAFIK_LANGSUNG = false` mematikan grafik live sepenuhnya |
 | Duty melebihi CAP (awal 0,47) | Uji step ditolak; uji lain berhenti menaikkan duty di CAP |
 
 ### 3.2 Kelistrikan (motor mati, ukur dengan multimeter)
