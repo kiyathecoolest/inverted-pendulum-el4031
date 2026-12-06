@@ -4,7 +4,7 @@ function F = fisik(P)
 %
 % Model (docs/model_dinamika.md; rujukan Saco 2019, CTMS Michigan, Siradjuddin 2017):
 %   Mp*x'' + ml*cos(th)*th'' = Fm - Ff + ml*sin(th)*th'^2
-%   ml*cos(th)*x'' + Jp*th'' = -b_th*th' - Tk*tanh(th'/0.02) - mgl*sin(th)
+%   ml*cos(th)*x'' + Jp*th'' = -b_th*th' - Tk*tanh(th'/0.02) - b2*th'|th'| - mgl*sin(th)
 %   Fm = ku*u - beq*x'  (motor menyala),  Fm = -bx*x'  (motor dilepas / coast)
 %
 % Dari mana tiap nilai berasal (tidak ada yang ditebak):
@@ -34,6 +34,7 @@ F.mgl = F.m*F.g*F.l;
 F.Jp = F.mgl/P.omega^2;
 F.b_th = P.b_theta*F.Jp;
 F.Tk = P.fp_theta*F.Jp;
+if isfield(P, 'b2_theta'), F.b2 = P.b2_theta*F.Jp; else, F.b2 = 0; end  % redaman kuadratik (amplitudo besar)
 F.c = F.ml/F.Jp;                       % = omega^2/g; c_ukur dari data adalah pemeriksanya
 F.Delta = F.Mp*F.Jp - F.ml^2;          % determinan matriks inersia di posisi tegak/gantung
 if F.Delta <= 0

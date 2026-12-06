@@ -93,7 +93,7 @@ if isfield(P, 'L_batang')
     Jr = F.m*P.L_batang^2/3;
     fprintf(' | batang seragam m L^2/3 = %.3e (selisih %.1f%%, pembanding saja)', Jr, 100*(F.Jp/Jr - 1));
 end
-fprintf('\nb_th = %.3e N m s, Tk = %.3e N m\n', F.b_th, F.Tk);
+fprintf('\nb_th = %.3e N m s, Tk = %.3e N m, b2 = %.3e N m s^2\n', F.b_th, F.Tk, F.b2);
 fprintf('Arah +: ku = %.3f N/duty, beq = %.3f N s/m, Fk = %.3f N, deadzone driver %.3f duty\n', ...
     F.ku_plus, F.beq_plus, F.Fk_plus, F.udz_plus);
 fprintf('Arah -: ku = %.3f N/duty, beq = %.3f N s/m, Fk = %.3f N, deadzone driver %.3f duty\n', ...
@@ -292,6 +292,7 @@ end
 function [P, belum] = ayun(P, belum, folder, T, hasil)
 fprintf('\n--- Ayunan bebas ---\n');
 W = []; gbr = figure('Visible', 'off', 'Position', [50 50 900 600]);
+R = struct('t', {}, 'y', {}, 'q', {}, 'A0', {}, 'nama', {});
 % Batas gerak cart selama ayunan bebas: 0,5 mm jika skala cart sudah ada (penggaris),
 % selain itu 0,5% panjang daerah aman (skala cart dari kopling baru dihitung sesudah ini).
 batasGeser = NaN;
@@ -339,7 +340,9 @@ for i = 1:height(T)
     ym = sim_ayun(q, t);
     rmse = rad2deg(sqrt(mean((ym - y).^2)));
     W(end+1, :) = [q(1:3), rmse]; %#ok<AGROW>
-    fprintf('%s: w=%.4f rad/s, b=%.4f 1/s, fp=%.4f rad/s^2, RMSE=%.3f deg\n', T.berkas{i}, q(1:3), rmse);
+    R(end+1) = struct('t', t, 'y', y, 'q', q, 'A0', A1, 'nama', T.berkas{i}); %#ok<AGROW>
+    fprintf('%s: A0=%.1f deg, w=%.4f rad/s, b=%.4f 1/s, fp=%.4f rad/s^2, RMSE=%.3f deg\n', ...
+        T.berkas{i}, rad2deg(A1), q(1:3), rmse);
     fprintf('    periode tiap siklus (s): %s\n', strjoin(compose('%.4f', periode), ' '));
     if std(periode) > 0.02*mean(periode)
         fprintf(2, '    PERIKSA: periode antar siklus tidak konsisten (> 2%%).\n');
@@ -360,6 +363,8 @@ pendulum.simpan_gambar(gbr, hasil, 'ayun');
 P.omega = mean(W(:,1));
 P.b_theta = mean(W(:,2));
 P.fp_theta = mean(W(:,3));
+P.b2_theta = 0;
+P = redaman_amplitudo(P, R);
 P.c_teori = P.omega^2 / P.g;
 fprintf('HASIL: w = %.4f +/- %.4f rad/s (N=%d), periode sudut kecil %.4f s\n', ...
     P.omega, std(W(:,1)), size(W,1), 2*pi/P.omega);
@@ -375,6 +380,46 @@ if isfile(f)
     P.nol_sudut_sebaran_deg = max(n) - min(n);
     fprintf('       Posisi diam setelah ayunan: %.2f s.d. %.2f deg\n', min(n), max(n));
 end
+end
+
+function P = redaman_amplitudo(P, R)
+% Redaman yang bergantung amplitudo (amandemen rev3.0 T6): satu model untuk semua ayunan,
+%   th'' = -w^2 sin th - b th' - fp sgn(th') - b2 th'|th'|,
+% omega tetap (dari periode) dan kondisi awal tiap ayunan dari fit per ayunan.
+% b2 hanya dipakai bila AIC jauh lebih kecil (> 10); jika tidak, b2 = 0.
+A0 = [R.A0];
+if numel(R) < 3 || max(A0) < deg2rad(20) || max(A0) < 2*min(A0)
+    fprintf(['       Redaman vs amplitudo: TIDAK DIUJI (perlu >= 3 ayunan, amplitudo terbesar >= 20 deg\n' ...
+        '       dan >= 2x terkecil). b, fp di atas hanya berlaku sekitar %.0f-%.0f deg.\n'], ...
+        rad2deg(min(A0)), rad2deg(max(A0)));
+    P.amplitudo_uji_deg = rad2deg([min(A0) max(A0)]);
+    return
+end
+opt = optimset('MaxFunEvals', 1500, 'MaxIter', 1500, 'TolX', 1e-5, 'TolFun', 1e-12);
+sk = [P.b_theta + 0.01, P.fp_theta + 0.01, 0.05];
+N = sum(arrayfun(@(r) numel(r.y), R));
+sse = @(b) sum(arrayfun(@(r) sum((sim_ayun([P.omega, b, r.q(4:6)], r.t) - r.y).^2), R));
+[q2, e2] = fminsearch(@(p) sse([abs(p(1:2)).*sk(1:2), 0]), [1 1], opt);
+[q3, e3] = fminsearch(@(p) sse(abs(p).*sk), [abs(q2) 0.1], opt);
+b2m = [abs(q2).*sk(1:2), 0];
+b3m = abs(q3).*sk;
+aic2 = N*log(e2/N) + 2*2;
+aic3 = N*log(e3/N) + 2*3;
+pakai = aic2 - aic3 > 10;
+if pakai, m = b3m; else, m = b2m; end
+fprintf('       Model semua amplitudo (%.0f-%.0f deg): b=%.4f, fp=%.4f, b2=%.4f; AIC tanpa b2 %.0f, dengan b2 %.0f\n', ...
+    rad2deg(min(A0)), rad2deg(max(A0)), b3m, aic2, aic3);
+fprintf('       RMSE per ayunan (model bersama): %s deg\n', strjoin(arrayfun(@(r) sprintf('%.0f deg: %.3f', ...
+    rad2deg(r.A0), rad2deg(sqrt(mean((sim_ayun([P.omega, m, r.q(4:6)], r.t) - r.y).^2)))), R, ...
+    'UniformOutput', false), ', '));
+if pakai
+    fprintf('       b2 DIPAKAI: redaman bergantung amplitudo.\n');
+else
+    fprintf('       b2 tidak signifikan (b2 = 0): b=%.4f, fp=%.4f untuk semua amplitudo.\n', m(1:2));
+end
+% Nilai dari model bersama menggantikan rata-rata per ayunan, karena mencakup semua amplitudo.
+P.b_theta = m(1); P.fp_theta = m(2); P.b2_theta = m(3);
+P.amplitudo_uji_deg = rad2deg([min(A0) max(A0)]);
 end
 
 function p = abs_p(p)
@@ -420,8 +465,8 @@ if akhir < 8
 end
 idx = nol(2):nol(akhir);
 amp = max(abs(th(idx)));
-if amp > deg2rad(25)
-    pesan = sprintf('amplitudo awal %.0f deg (disarankan 10-15 deg)', rad2deg(amp));
+if amp > deg2rad(70)
+    pesan = sprintf('amplitudo awal %.0f deg (di atas rentang uji 10-60 deg)', rad2deg(amp));
 end
 t = tg(idx) - tg(idx(1));
 y = th(idx);
@@ -429,18 +474,20 @@ periode = tz(4:2:akhir) - tz(2:2:akhir-2);
 end
 
 function y = sim_ayun(p, t)
-% p = [omega b fp theta0 dtheta0 offset]
+% p = [omega b fp theta0 dtheta0 offset] atau [omega b fp b2 theta0 dtheta0 offset]
+if numel(p) == 6, p = [p(1:3), 0, p(4:6)]; end
 h = t(2) - t(1);
-w2 = p(1)^2; b = p(2); fp = p(3);
-a = p(4) - p(6);
-d = p(5);
+w2 = p(1)^2; b = p(2); fp = p(3); b2 = p(4);
+a = p(5) - p(7);
+d = p(6);
+f = @(a, d) -w2*sin(a) - b*d - fp*tanh(d/0.02) - b2*d*abs(d);
 y = zeros(size(t));
 for k = 1:numel(t)
     y(k) = a;
-    a1 = d;            d1 = -w2*sin(a) - b*d - fp*tanh(d/0.02);
-    a2 = d + h/2*d1;   d2 = -w2*sin(a + h/2*a1) - b*a2 - fp*tanh(a2/0.02);
-    a3 = d + h/2*d2;   d3 = -w2*sin(a + h/2*a2) - b*a3 - fp*tanh(a3/0.02);
-    a4 = d + h*d3;     d4 = -w2*sin(a + h*a3) - b*a4 - fp*tanh(a4/0.02);
+    a1 = d;            d1 = f(a, d);
+    a2 = d + h/2*d1;   d2 = f(a + h/2*a1, a2);
+    a3 = d + h/2*d2;   d3 = f(a + h/2*a2, a3);
+    a4 = d + h*d3;     d4 = f(a + h*a3, a4);
     a = a + h/6*(a1 + 2*a2 + 2*a3 + a4);
     d = d + h/6*(d1 + 2*d2 + 2*d3 + d4);
 end
@@ -551,6 +598,10 @@ for arah = [1 -1]
         fprintf('Arah %s: BELUM BISA dihitung, perlu minimal 2 tingkat duty (menu 8)\n', nama);
         continue
     end
+    if numel(unique(D.duty)) < 3
+        fprintf(2, ['Arah %s: hanya 2 tingkat duty; K, uc, tau dihitung tetapi mudah saling menukar.\n' ...
+            '  Ambil minimal 3 tingkat sampai duty yang dipakai swing-up.\n'], nama);
+    end
     C = cell(height(D), 1);
     for i = 1:height(D)
         L = muat_log(folder, D.berkas{i});
@@ -587,6 +638,23 @@ for arah = [1 -1]
     fprintf('Arah %s: K=%.4f m/s, uc=%.3f (duty), tau=%.1f ms, delay=%.1f ms, v_maks=%.3f m/s\n', ...
         nama, p(1), p(2), 1e3*p(3), 1e3*p(4), p(1)*(1-p(2)));
     fprintf('  fitting : RMSE %.2f mm, R2 %.4f (%d uji)\n', 1e3*r1, R1, numel(latih));
+    % K, uc, tau bisa saling menukar bila rentang duty sempit (amandemen rev3.0, Tabel 6).
+    R = korelasi_motor(p, latih);
+    nm = {'K', 'uc', 'tau', 'delay'};
+    [ii, jj] = find(triu(abs(R) > 0.95, 1));
+    fprintf('  korelasi: K-uc %+.3f, K-tau %+.3f, uc-tau %+.3f\n', R(1,2), R(1,3), R(2,3));
+    P.(['korelasi_maks_' nama]) = max(abs(R(triu(true(4), 1))));
+    for k = 1:numel(ii)
+        fprintf(2, '  PERIKSA: |korelasi| %s-%s = %.3f > 0,95; keduanya tidak terpisah. Perlebar rentang duty.\n', ...
+            nm{ii(k)}, nm{jj(k)}, abs(R(ii(k), jj(k))));
+    end
+    % Residu per duty: pola terhadap duty berarti gaya per duty tidak konstan (ku bergantung u).
+    lv = unique(duty);
+    rl = arrayfun(@(d) 1e3*nilai_motor(p, C(abs(duty - d) < 1e-9)), lv);
+    fprintf('  RMSE per duty (mm): %s\n', strjoin(compose('%.3f: %.2f', [lv(:) rl(:)]'), ', '));
+    if numel(lv) >= 3 && max(rl) > 3*min(rl) && max(rl) > 1
+        fprintf(2, '  PERIKSA: error sangat berbeda antar duty; model K(u - uc) mungkin tidak berlaku di semua duty.\n');
+    end
     if any(uji)
         [r2, R2] = nilai_motor(p, C(uji));
         fprintf('  validasi: RMSE %.2f mm, R2 %.4f (%d uji)\n', 1e3*r2, R2, nnz(uji));
@@ -628,6 +696,25 @@ if any(p(1:3) <= [0 0 1e-3]) || p(4) < 0 || p(2) >= umin || p(4) > 0.1
     return
 end
 e = nilai_motor(p, C);
+end
+
+function R = korelasi_motor(p, C)
+% Matriks korelasi parameter dari Jacobian residu posisi: cov ~ inv(J'J).
+r0 = residu_motor(p, C);
+J = zeros(numel(r0), numel(p));
+for k = 1:numel(p)
+    dp = max(1e-6, 1e-4*abs(p(k)));
+    q = p; q(k) = q(k) + dp;
+    J(:, k) = (residu_motor(q, C) - r0)/dp;
+end
+S = pinv(J'*J);
+d = sqrt(abs(diag(S)));
+R = S ./ (d*d');
+end
+
+function e = residu_motor(p, C)
+e = cellfun(@(c) c.x - model_motor(p, c), C, 'UniformOutput', false);
+e = vertcat(e{:});
 end
 
 function [rmse, R2] = nilai_motor(p, C)
@@ -694,6 +781,28 @@ fprintf('Dilepas: fc=%.2f m/s^2, fv=%.2f 1/s, RMSE %.2f mm (N=%d)\n', q, ...
 fprintf('  Perkiraan bagian uc yang berasal dari gesekan: rho = %.2f (sisanya dari driver)\n', rho);
 if rho > 1.2 || rho < 0
     fprintf(2, '  PERIKSA: rho di luar 0..1, model motor dan data lepas tidak konsisten.\n');
+end
+% Ketidakpastian rho (jackknife: setiap uji coast dikeluarkan satu per satu). Fase coast pendek
+% membuat fc dan fv saling menukar (amandemen rev3.0 T4), jadi rho hanya dipakai sebagai nilai
+% pasti bila selangnya sempit. Jika tidak, kedua ujung selang diuji di variasi desain.
+n = numel(lepas);
+rj = zeros(n, 1);
+for i = 1:n
+    qi = abs(fminsearch(@(q) biaya_lepas(abs(q), lepas([1:i-1, i+1:n])), q, opt));
+    rj(i) = qi(1)/fk;
+end
+se = sqrt((n - 1)/n*sum((rj - mean(rj)).^2));
+lama = cellfun(@(c) c.t(find(diff(c.x) > 0, 1, 'last') + 1), lepas);
+P.rho_bawah = min(max(rho - 2*se, 0), 1);
+P.rho_atas = min(max(rho + 2*se, 0), 1);
+P.rho_teridentifikasi = rho >= -0.1 && rho <= 1.1 && 2*se <= 0.2;
+fprintf('  rho: selang ~95%% %.2f..%.2f (jackknife, N=%d), lama coast %.0f-%.0f ms\n', ...
+    P.rho_bawah, P.rho_atas, n, 1e3*min(lama), 1e3*max(lama));
+if ~P.rho_teridentifikasi
+    fprintf(2, ['  PERIKSA: rho BELUM TERIDENTIFIKASI (selang lebar atau di luar 0..1). Nilai %.2f tetap\n' ...
+        '  disimpan, tetapi desain diuji pada rho %.2f dan %.2f (pendulum.variasi).\n' ...
+        '  Perbaiki dengan coast lebih panjang (duty lebih tinggi, ruang berhenti cukup).\n'], ...
+        P.rho_gesekan, P.rho_bawah, P.rho_atas);
 end
 end
 
