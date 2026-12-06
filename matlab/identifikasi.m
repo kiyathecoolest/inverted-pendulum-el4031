@@ -149,10 +149,18 @@ end
 
 f = fullfile(folder, 'titik_skala_sudut.csv');
 fa = fullfile(folder, 'titik_putaran.csv');
+fk = fullfile(folder, 'konfig.json');
+if isfile(fk), kf = jsondecode(fileread(fk)); else, kf = struct(); end
+diukur = true;
 if isfile(f)
     k = skala_sudut(readtable(f));      % count/putaran
 elseif isfile(fa)
     k = skala_sudut_auto(readtable(fa));
+elseif isfield(kf, 'spek_pendulum_ppr')
+    k = 4*kf.spek_pendulum_ppr;         % tanpa putaran tangan (auto_kalibrasi, C.CEK_SUDUT_TANGAN = false)
+    diukur = false;
+    fprintf('Sudut: dari spesifikasi, encoder %d P/R x4 = %d count/putaran (tidak diukur ulang)\n', ...
+        kf.spek_pendulum_ppr, k);
 else
     k = [];
     fprintf('Sudut: BELUM DIUKUR (auto_kalibrasi bagian 1 atau menu 4)\n');
@@ -161,9 +169,7 @@ if isempty(k)
     belum{end+1} = 'rad_per_count';
 else
     P.rad_per_count = 2*pi/k;
-    fk = fullfile(folder, 'konfig.json');
-    if isfile(fk), kf = jsondecode(fileread(fk)); else, kf = struct(); end
-    if isfield(kf, 'spek_pendulum_ppr')
+    if diukur && isfield(kf, 'spek_pendulum_ppr')
         r = k/(4*kf.spek_pendulum_ppr);
         fprintf('Sudut: ukur %.1f count/putaran vs spesifikasi %d x4 = %d (rasio %.4f)\n', ...
             k, kf.spek_pendulum_ppr, 4*kf.spek_pendulum_ppr, r);

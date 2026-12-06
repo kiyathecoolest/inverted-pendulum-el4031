@@ -6,8 +6,8 @@ function auto_kalibrasi(port, sesi)
 %
 % BAGIAN 1 - DAYA MOTOR MATI (manusia, sekitar 3 menit)
 %   a. M, m, L, l   : satu kali timbang/ukur (dilewati jika sudah ada di sesi ini)
-%   b. skala sudut  : putar batang SATU putaran penuh, biarkan diam sendiri, lalu putar balik.
-%                     Posisi menggantung diam menjadi acuan, jadi tidak perlu tanda.
+%   b. nol sudut    : batang menggantung diam = theta 0. Skala dari spesifikasi (1000 P/R x4).
+%                     C.CEK_SUDUT_TANGAN = true: skala diukur dengan satu putaran tangan bolak-balik.
 %   c. titik nol x  : dorong cart ke ujung A (sama seperti di lab_kendali), lalu ke tengah.
 %   d. batas rel    : (C.REL_MANUAL = true) tempel dua tanda di rel, X cm di kiri dan kanan titik
 %                     tengah, diukur dengan penggaris/meteran. Dorong cart ke tanda A lalu tanda B.
@@ -32,6 +32,7 @@ C.SPEK_PENDULUM_PPR = 1000; % encoder batang
 C.SPEK_CART_PPR = 600;      % encoder cart Omron E6B2-CWZ6C
 C.SPEK_PULLEY_GIGI = 20;    % pulley HTD 5M di poros encoder cart (dihitung tim)
 C.SPEK_PITCH_MM = 5;        % HTD 5M
+C.CEK_SUDUT_TANGAN = false; % true = skala sudut diukur dengan putaran tangan (alat 3: 4001,5 vs 4000)
 C.REL_MANUAL = true;    % true = batas aman dari dua tanda +/-X cm (didorong tangan, motor mati).
                          % false = ujung rel dicari motor (cart bisa tersendat di titik berat, 6 Des 2026)
 C.MARGIN = 0.05;         % (REL_MANUAL = false) batas aman = 5% panjang rel ke dalam dari tiap ujung (titik macet di pembatas)
@@ -97,7 +98,11 @@ a.tanya(sprintf('TSTOP %d', C.TSTOP_MS));
 
 disp(newline + "================ BAGIAN 1: DAYA MOTOR MATI ================");
 ukur_fisik(S);
-kpr = skala_sudut(a, S);
+if C.CEK_SUDUT_TANGAN
+    kpr = skala_sudut(a, S);
+else
+    kpr = nol_sudut(a, S, 4*C.SPEK_PENDULUM_PPR);
+end
 if C.REL_MANUAL
     lim = rel_manual(a, S);
 else
@@ -209,6 +214,15 @@ kpr = (k1 + k2)/2;
 fprintf('  %.1f count/putaran (= %.1f pulsa/putaran pada mode 4x).\n', kpr, kpr/4);
 S.simpanKonfig('rad_per_count_auto', 2*pi/kpr);
 a.tanya('ZEROT');            % posisi menggantung diam = theta 0
+end
+
+function kpr = nol_sudut(a, S, kpr)
+% Skala sudut dari spesifikasi (count/putaran, x4). Hanya posisi nol yang diambil di alat.
+disp(newline + "[b] NOL SUDUT - skala dari spesifikasi encoder, tanpa putaran tangan");
+fprintf('  Skala sudut: %d count/putaran (spesifikasi). Biarkan batang menggantung diam.\n', kpr);
+tunggu_diam(a, 'batang menggantung', 3);
+a.tanya('ZEROT');            % posisi menggantung diam = theta 0
+S.simpanKonfig('rad_per_count_auto', 2*pi/kpr, 'sudut_dari_spek', true);
 end
 
 function nol_cart(a)
