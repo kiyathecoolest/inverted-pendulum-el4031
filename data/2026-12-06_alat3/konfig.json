@@ -1,0 +1,16 @@
+{
+  "duty_level": 256,
+  "pwm_hz": 1000,
+  "sx": 1,
+  "kalibrasi": "otomatis",
+  "massa_cart_kg": 0.32,
+  "massa_batang_kg": 0.175,
+  "l_pm_m": 0.16,
+  "panjang_batang_m": 0.32,
+  "rad_per_count_auto": 0.001570207498982778,
+  "sm": 1,
+  "lim": [
+    2636,
+    2970
+  ]
+}

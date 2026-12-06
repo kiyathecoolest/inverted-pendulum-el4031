@@ -36,9 +36,9 @@ enum Mode { IDLE, REC, DIRT, DZ, STEP, CARI, KE, PUMP };
 enum Fase { PRA = 0, GERAK = 1, PASCA = 2 };
 
 // ---------------- Pin (sama dengan program lama) ----------------
-constexpr int ENCA1 = 25, ENCA2 = 26;        // encoder sudut batang
-constexpr int ENCB1 = 32, ENCB2 = 33;        // encoder cart (tanpa pull-up internal)
-constexpr int ENA = 18, IN1 = 21, IN2 = 19;  // L298N
+constexpr int ENCA1 = 33, ENCA2 = 32;        // encoder sudut batang
+constexpr int ENCB1 = 39, ENCB2 = 36;        // encoder cart (tanpa pull-up internal)
+constexpr int ENA = 25, IN1 = 26, IN2 = 27;  // L298N
 
 // ---------------- Pengaturan uji ----------------
 constexpr uint32_t BAUD = 921600;

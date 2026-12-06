@@ -173,7 +173,7 @@ end
 function z = langkah(z, u, G, F, h)
 % Model dua arah (pendulum.fisik): cart dan batang saling memengaruhi.
 %   Mp*x'' + ml*cos(th)*th'' = Fm - Ff*sign(v) + ml*sin(th)*th'^2
-%   ml*cos(th)*x'' + Jp*th'' = h2,  h2 = -b_th*th' - Tk*tanh(th'/0.02) - mgl*sin(th)
+%   ml*cos(th)*x'' + Jp*th'' = h2,  h2 = -b_th*th' - Tk*tanh(th'/0.02) - b2*th'|th'| - mgl*sin(th)
 % th'' dieliminasi: Me*x'' = Fm - Ff*sign(v) + ml*sin(th)*th'^2 - ml*cos(th)*h2/Jp,
 % Me = Mp - (ml cos th)^2/Jp. Redaman cart dihitung setengah implisit (h = 1 ms), lalu batang.
 % Cart diam dan |u| < ub: gesekan statik menahan cart (x'' = 0), batang berayun di poros diam.
@@ -182,7 +182,7 @@ diam = abs(v) < 1e-3;
 if u >= 0, ku = F.ku_plus; beq = F.beq_plus; Fk = F.Fk_plus; udz = F.udz_plus; ub = G.ub_plus;
 else, ku = F.ku_minus; beq = F.beq_minus; Fk = F.Fk_minus; udz = F.udz_minus; ub = G.ub_minus; end
 st = sin(z(3)); ct = cos(z(3));
-h2 = -F.b_th*z(4) - F.Tk*tanh(z(4)/0.02) - F.mgl*st;
+h2 = -F.b_th*z(4) - F.Tk*tanh(z(4)/0.02) - F.b2*z(4)*abs(z(4)) - F.mgl*st;
 if u == 0                                    % motor dilepas (coast): tanpa redaman back-EMF
     dorong = 0; gesek = F.Fk_lepas; b = F.bx;
 else
@@ -200,7 +200,7 @@ end
 a = (vb - v)/h;
 z(1) = z(1) + h*(v + vb)/2;
 z(2) = vb;
-f = @(th, w) (-F.b_th*w - F.Tk*tanh(w/0.02) - F.mgl*sin(th) - F.ml*cos(th)*a)/F.Jp;
+f = @(th, w) (-F.b_th*w - F.Tk*tanh(w/0.02) - F.b2*w*abs(w) - F.mgl*sin(th) - F.ml*cos(th)*a)/F.Jp;
 k1 = f(z(3), z(4));
 wm = z(4) + h/2*k1;
 k2 = f(z(3) + h/2*z(4), wm);
