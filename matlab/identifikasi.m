@@ -266,7 +266,26 @@ if any(strcmp(D.nama, 'ujung_B'))                 % menu 2 (manual)
     P.panjang_rel = ambil('ujung_B');
     fprintf('Total %.1f mm, daerah aman %.1f..%.1f mm (+/-%.1f mm dari tengah)\n', ...
         1e3*[P.panjang_rel, P.x_min, P.x_max, (P.x_max-P.x_min)/2]);
-else                                              % auto_kalibrasi: ujung fisik B tidak disentuh
+elseif any(strcmp(D.nama, 'tanda_A'))             % auto_kalibrasi, REL_MANUAL: dua tanda +/-X cm
+    fprintf('Daerah aman dari tanda: %.1f..%.1f mm (+/-%.1f mm dari tengah)\n', ...
+        1e3*[P.x_min, P.x_max, (P.x_max-P.x_min)/2]);
+    fprintf('Pengulangan tanda A: %.2f dan %.2f mm\n', 1e3*ambil('tanda_A'), 1e3*ambil('tanda_A_ulang'));
+    f2 = fullfile(folder, 'konfig.json');
+    if isfile(f2), k = jsondecode(fileread(f2)); else, k = struct(); end
+    if isfield(k, 'rel_manual_x_cm')
+        n = D.cx(find(strcmp(D.nama, 'aman_B'), 1, 'last')) - D.cx(find(strcmp(D.nama, 'aman_A'), 1, 'last'));
+        P.m_per_count_tanda = 2*k.rel_manual_x_cm/100/n;
+        r = P.m_per_count/P.m_per_count_tanda;
+        fprintf('Skala dari tanda (2X = %.1f cm): %.4e m/count; skala yang dipakai: %.4e m/count (rasio %.3f)\n', ...
+            2*k.rel_manual_x_cm, P.m_per_count_tanda, P.m_per_count, r);
+        if isfield(P, 'm_per_count_sumber') && abs(r - 1) > 0.1
+            fprintf(2, ['PERIKSA: skala kopling dan skala tanda berbeda > 10%%. Cek jarak tanda (diukur dari\n' ...
+                'bagian cart yang sama), selip sabuk, omega, dan grafik kopling sebelum desain.\n']);
+        elseif isfield(P, 'm_per_count_sumber')
+            fprintf('Skala kopling cocok dengan jarak tanda (< 10%%).\n');
+        end
+    end
+else                                             % auto_kalibrasi: ujung fisik B tidak disentuh
     bA = ambil('berat_A'); bB = ambil('berat_B');
     fprintf('Ujung rel (cart macet) %.1f..%.1f mm dari titik nol, daerah aman %.1f..%.1f mm (+/-%.1f mm dari tengah)\n', ...
         1e3*[bA, bB, P.x_min, P.x_max, (P.x_max-P.x_min)/2]);
