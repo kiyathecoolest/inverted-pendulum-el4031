@@ -35,7 +35,10 @@ Setelah itu `identifikasi` dijalankan otomatis.
 
 **Grafik real-time.** Sebelum bagian 2, jendela grafik terbuka sekitar 4 detik dengan data buatan (motor belum menyala) untuk mengukur apakah laptop cukup cepat. Jika cukup, grafik tampil live selama uji. Jika tidak, atau jika heartbeat mulai telat di tengah kalibrasi, grafik digambar sesudah tiap uji dan program menuliskan alasannya.
 
-**Skala cart tanpa penggaris dan tanpa data pulley.** Untuk benda kaku yang berayun pada poros, $c=ml/J_p=\omega^2/g$ (persis). $\omega$ diukur dari **periode** ayunan, jadi tidak bergantung pada skala apa pun. Uji step memberi $c$ dalam rad/count cart, sehingga
+**Skala dari spesifikasi (sumber utama sejak 6 Des 2026).** Encoder cart Omron E6B2-CWZ6C 600 P/R dipasang di satu ujung rel; pulley HTD 5M 20T di porosnya dililit belt yang membawa cart (motor Japan Servo DME38S6HPA di ujung lain tidak memengaruhi skala). Firmware membaca x4, jadi
+$k_x = \dfrac{20 \times 5\ \text{mm}}{4 \times 600} = 0{,}041\overline{6}\ \text{mm/count}$ (24 count/mm). Encoder batang 1000 P/R → 4000 count/putaran, dibandingkan dengan hasil putaran tangan (bagian 1b; selisih > 1% diberi peringatan). Nilai ini ada di `C.SPEK_*` pada `auto_kalibrasi.m` dan disimpan di `konfig.json` sesi. Pemeriksanya: jarak tanda ±X cm (langsung saat bagian 1c dan di `identifikasi`, batas 5% = satu gigi pulley) dan kopling $c$ terhadap $\omega^2/g$ (batas 10%). Jika data penggaris menu 3 ada, penggaris tetap yang dipakai dan spesifikasi menjadi pembanding.
+
+**Skala cart dari kopling (cadangan jika spesifikasi tidak ada di konfig).** Untuk benda kaku yang berayun pada poros, $c=ml/J_p=\omega^2/g$ (persis). $\omega$ diukur dari **periode** ayunan, jadi tidak bergantung pada skala apa pun. Uji step memberi $c$ dalam rad/count cart, sehingga
 
 $$k_x\;[\text{m/count}]=\frac{c\;[\text{rad/count}]}{\omega^2/g\;[\text{rad/m}]}$$
 

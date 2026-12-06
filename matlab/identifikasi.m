@@ -126,8 +126,25 @@ if isfile(f)
         fprintf(2, 'Cart : data penggaris TIDAK DIPAKAI, %s\n', pesan);
         fprintf(2, '       Skala cart akan dihitung dari kopling (jika datanya ada).\n');
     end
-else
-    fprintf('Cart : tanpa data penggaris, skala dihitung dari kopling cart-batang (lihat bawah)\n');
+end
+fk = fullfile(folder, 'konfig.json');
+if isfile(fk), k = jsondecode(fileread(fk)); else, k = struct(); end
+punyaSpek = all(isfield(k, {'spek_cart_ppr', 'spek_pulley_gigi', 'spek_pitch_mm'}));
+if punyaSpek
+    % Encoder x4 di pulley yang dililit belt: satu putaran = gigi*pitch mm gerak belt = gerak cart.
+    mpc = k.spek_pulley_gigi*k.spek_pitch_mm/1000/(4*k.spek_cart_ppr);
+    if isfield(P, 'm_per_count')
+        fprintf('Cart : spesifikasi %d P/R, pulley %dT x %g mm = %.4e m/count (rasio penggaris/spesifikasi %.3f)\n', ...
+            k.spek_cart_ppr, k.spek_pulley_gigi, k.spek_pitch_mm, mpc, P.m_per_count/mpc);
+    else
+        P.m_per_count = mpc;
+        P.m_per_count_sumber = 'spesifikasi';
+        fprintf('Cart : dari spesifikasi, encoder %d P/R x4, pulley %dT x %g mm = %.4e m/count (%.2f count/mm)\n', ...
+            k.spek_cart_ppr, k.spek_pulley_gigi, k.spek_pitch_mm, mpc, 1e-3/mpc);
+        fprintf('       Kopling (c ukur vs w^2/g) dan jarak tanda menjadi pemeriksa.\n');
+    end
+elseif ~isfield(P, 'm_per_count')
+    fprintf('Cart : tanpa data penggaris/spesifikasi, skala dihitung dari kopling cart-batang (lihat bawah)\n');
 end
 
 f = fullfile(folder, 'titik_skala_sudut.csv');
@@ -144,6 +161,16 @@ if isempty(k)
     belum{end+1} = 'rad_per_count';
 else
     P.rad_per_count = 2*pi/k;
+    fk = fullfile(folder, 'konfig.json');
+    if isfile(fk), kf = jsondecode(fileread(fk)); else, kf = struct(); end
+    if isfield(kf, 'spek_pendulum_ppr')
+        r = k/(4*kf.spek_pendulum_ppr);
+        fprintf('Sudut: ukur %.1f count/putaran vs spesifikasi %d x4 = %d (rasio %.4f)\n', ...
+            k, kf.spek_pendulum_ppr, 4*kf.spek_pendulum_ppr, r);
+        if abs(r - 1) > 0.01
+            fprintf(2, '       PERIKSA: selisih > 1%%. Cek putaran tangan, kabel encoder, dan transisi ilegal.\n');
+        end
+    end
 end
 end
 
@@ -278,11 +305,17 @@ elseif any(strcmp(D.nama, 'tanda_A'))             % auto_kalibrasi, REL_MANUAL: 
         r = P.m_per_count/P.m_per_count_tanda;
         fprintf('Skala dari tanda (2X = %.1f cm): %.4e m/count; skala yang dipakai: %.4e m/count (rasio %.3f)\n', ...
             2*k.rel_manual_x_cm, P.m_per_count_tanda, P.m_per_count, r);
-        if isfield(P, 'm_per_count_sumber') && abs(r - 1) > 0.1
-            fprintf(2, ['PERIKSA: skala kopling dan skala tanda berbeda > 10%%. Cek jarak tanda (diukur dari\n' ...
-                'bagian cart yang sama), selip sabuk, omega, dan grafik kopling sebelum desain.\n']);
-        elseif isfield(P, 'm_per_count_sumber')
-            fprintf('Skala kopling cocok dengan jarak tanda (< 10%%).\n');
+        if isfield(P, 'm_per_count_sumber')
+            % Spesifikasi: 1 gigi pulley = 5%, jadi batas 5% menangkap jumlah gigi yang salah.
+            % Kopling: sebaran c lebih besar, batas 10% (sama dengan pemeriksaan c).
+            if strcmp(P.m_per_count_sumber, 'spesifikasi'), tol = 0.05; else, tol = 0.10; end
+            if abs(r - 1) > tol
+                fprintf(2, ['PERIKSA: skala %s dan skala tanda berbeda > %.0f%%. Cek jarak tanda (diukur dari\n' ...
+                    'bagian cart yang sama), jumlah gigi pulley encoder, selip/loncat gigi sabuk sebelum desain.\n'], ...
+                    P.m_per_count_sumber, 100*tol);
+            else
+                fprintf('Skala %s cocok dengan jarak tanda (< %.0f%%).\n', P.m_per_count_sumber, 100*tol);
+            end
         end
     end
 else                                             % auto_kalibrasi: ujung fisik B tidak disentuh
@@ -290,7 +323,7 @@ else                                             % auto_kalibrasi: ujung fisik B
     fprintf('Ujung rel (cart macet) %.1f..%.1f mm dari titik nol, daerah aman %.1f..%.1f mm (+/-%.1f mm dari tengah)\n', ...
         1e3*[bA, bB, P.x_min, P.x_max, (P.x_max-P.x_min)/2]);
     fprintf('Pengulangan ujung A: %.2f dan %.2f mm\n', 1e3*bA, 1e3*ambil('berat_A_ulang'));
-    if isfield(P, 'm_per_count_sumber')
+    if isfield(P, 'm_per_count_sumber') && strcmp(P.m_per_count_sumber, 'kopling')
         fprintf(['Skala cart dari kopling. Pemeriksa opsional: geser cart dengan tangan sejauh yang\n' ...
             'terbaca di penggaris dan bandingkan dengan count x %.4e m/count (atau menu 3 lab_kalibrasi).\n'], ...
             P.m_per_count);

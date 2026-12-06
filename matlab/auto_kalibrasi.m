@@ -12,12 +12,12 @@ function auto_kalibrasi(port, sesi)
 %   d. batas rel    : (C.REL_MANUAL = true) tempel dua tanda di rel, X cm di kiri dan kanan titik
 %                     tengah, diukur dengan penggaris/meteran. Dorong cart ke tanda A lalu tanda B.
 %                     Count kedua tanda langsung menjadi batas aman; cart tidak ditabrakkan ke ujung rel.
-%                     Jarak 2X juga memberi skala cart hasil ukur, pembanding skala dari kopling.
+%                     Jarak 2X juga memberi skala cart hasil ukur, pembanding skala spesifikasi.
 % BAGIAN 2 - DAYA MOTOR MENYALA (otomatis, sekitar 18-25 menit)
 %   arah motor -> deadzone -> [cari batas rel jika REL_MANUAL = false] -> deadzone sepanjang daerah aman
 %   -> tanda theta -> uji step -> ayunan
-%   lalu identifikasi() dijalankan. Skala cart (m/count) dihitung dari kopling cart-batang:
-%   c = omega^2/g, sehingga tidak perlu data pulley atau penggaris.
+%   lalu identifikasi() dijalankan. Skala cart (m/count) dari spesifikasi encoder dan pulley
+%   (C.SPEK_*); kopling cart-batang c = omega^2/g dan jarak tanda menjadi pemeriksanya.
 %
 % Satu orang TETAP harus memegang pemutus daya motor selama bagian 2.
 % Berhenti: tombol STOP / SPASI di jendela grafik, Ctrl+C, atau putus daya motor.
@@ -27,7 +27,12 @@ function auto_kalibrasi(port, sesi)
 C.CAP = 0.47;            % duty maksimum awal (sama dengan bawaan firmware)
 C.CAP_MAKS = 0.70;       % CAP boleh dinaikkan sampai sini, dengan persetujuan, jika cart tidak bergerak
 C.TSTOP_MS = 150;        % perkiraan waktu berhenti (bawaan firmware); identifikasi memberi saran
-C.REL_MANUAL = true;     % true = batas aman dari dua tanda +/-X cm (didorong tangan, motor mati).
+% Spesifikasi alat (label/foto, 6 Des 2026). Firmware membaca encoder x4.
+C.SPEK_PENDULUM_PPR = 1000; % encoder batang
+C.SPEK_CART_PPR = 600;      % encoder cart Omron E6B2-CWZ6C
+C.SPEK_PULLEY_GIGI = 20;    % pulley HTD 5M di poros encoder cart (dihitung tim)
+C.SPEK_PITCH_MM = 5;        % HTD 5M
+C.REL_MANUAL = true;    % true = batas aman dari dua tanda +/-X cm (didorong tangan, motor mati).
                          % false = ujung rel dicari motor (cart bisa tersendat di titik berat, 6 Des 2026)
 C.MARGIN = 0.05;         % (REL_MANUAL = false) batas aman = 5% panjang rel ke dalam dari tiap ujung (titik macet di pembatas)
 C.BERAT_PERSEN = 0;      % 0 = CARI hanya berhenti saat cart diam (kecepatan 0). 10-90 = juga saat melambat
@@ -82,7 +87,8 @@ if numel(info) < 4 || str2double(info{4}) ~= VERSI_FIRMWARE
     return
 end
 S.simpanKonfig('duty_level', str2double(info{2}), 'pwm_hz', str2double(info{3}), 'sx', 1, ...
-    'kalibrasi', 'otomatis');
+    'kalibrasi', 'otomatis', 'spek_pendulum_ppr', C.SPEK_PENDULUM_PPR, 'spek_cart_ppr', C.SPEK_CART_PPR, ...
+    'spek_pulley_gigi', C.SPEK_PULLEY_GIGI, 'spek_pitch_mm', C.SPEK_PITCH_MM);
 a.tanya('SIGN X 1');      % +x didefinisikan sebagai arah count cart bertambah
 a.tanya('SIGN T 1');      % tanda theta ditentukan otomatis dari gerak (bagian tanda_theta)
 a.tanya('SIGN M 1');
@@ -263,8 +269,16 @@ while true
     end
     break
 end
-fprintf('  Skala dari tanda: %.2f count/mm (2X = %.1f mm). Pembanding skala dari kopling nanti.\n', ...
-    diff(lim)/(20*X), 20*X);
+fprintf('  Skala dari tanda: %.2f count/mm (2X = %.1f mm)\n', diff(lim)/(20*X), 20*X);
+if all(isfield(k, {'spek_cart_ppr', 'spek_pulley_gigi', 'spek_pitch_mm'}))
+    spek = 4*k.spek_cart_ppr/(k.spek_pulley_gigi*k.spek_pitch_mm);   % count/mm
+    r = diff(lim)/(20*X)/spek;
+    fprintf('  Skala spesifikasi: %.2f count/mm, rasio tanda/spesifikasi %.3f\n', spek, r);
+    if abs(r - 1) > 0.05
+        fprintf(2, ['  PERIKSA: selisih > 5%%. Ukur ulang jarak tanda, pastikan cart dibaca dari bagian\n' ...
+            '  yang sama di kedua tanda, dan cek jumlah gigi pulley encoder. Ctrl+C untuk mengulang.\n']);
+    end
+end
 fprintf('  Selisih tanda A dan ulangannya: %d count (%.2f mm)\n', cA2 - cA, (cA2 - cA)*20*X/diff(lim));
 a.tanya(sprintf('LIM %d %d', lim(1), lim(2)));
 S.titik('rel', {'nama', 'cx'}, {'tanda_A', cA; 'tanda_B', cB; 'tanda_A_ulang', cA2; ...
