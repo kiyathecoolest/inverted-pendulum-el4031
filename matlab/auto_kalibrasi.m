@@ -9,7 +9,7 @@ function auto_kalibrasi(port, sesi)
 %   b. skala sudut  : putar batang SATU putaran penuh, biarkan diam sendiri, lalu putar balik.
 %                     Posisi menggantung diam menjadi acuan, jadi tidak perlu tanda.
 %   c. titik nol x  : dorong cart ke ujung A (sama seperti di lab_kendali), lalu ke tengah.
-% BAGIAN 2 - DAYA MOTOR MENYALA (otomatis, sekitar 18-25 menit)
+% BAGIAN 2 - DAYA MOTOR MENYALA (otomatis, sekitar 13-18 menit)
 %   arah motor -> deadzone -> cari batas rel aman -> deadzone sepanjang daerah aman -> tanda theta -> uji step -> ayunan
 %   lalu identifikasi() dijalankan. Skala cart (m/count) dihitung dari kopling cart-batang:
 %   c = omega^2/g, sehingga tidak perlu data pulley atau penggaris.
@@ -31,15 +31,11 @@ C.N_DZ = 3;              % ulangan deadzone per arah
 C.DZ_POSISI = 5;         % jumlah posisi uji deadzone di dalam daerah aman (gesekan berubah sepanjang rel)
 C.DZ_ULANG_POSISI = 2;   % ulangan per posisi per arah
 C.DZ_JARAK_BATAS = 120;  % count: posisi uji terluar sejauh ini (minimal) ke dalam dari batas aman
-C.CAP_STEP = 1.0;        % duty tertinggi uji step; CAP dinaikkan sementara HANYA selama uji step.
-                         % Swing-up memakai duty sampai 1, dan simulasi membatasi duty kontroler
-                         % pada duty tertinggi yang teruji (protokol rev3 F1, amandemen rev3.0 T1).
-C.LEVEL_STEP = [0.15 0.4 0.7 1.0]; % duty step = u_b + level*(CAP_STEP - u_b), dari kecil ke besar
+C.LEVEL_STEP = [0.4 0.8];% duty step = u_b + level*(CAP - u_b)
 C.STEP_MS = 400;         % lama motor menyala saat uji step (dihentikan lebih awal jika dekat batas)
 C.HENTI_STEP = {'R', 'R', 'L'};  % per duty per arah: 2x direm, 1x dilepas (untuk gesekan)
-C.AMP_DEG = [12 30 50];  % amplitudo ayunan bebas; swing-up bekerja di amplitudo besar,
-                         % jadi redaman diperiksa apakah bergantung amplitudo (amandemen rev3.0 T6)
-C.N_AYUN = 2;            % ulangan per amplitudo
+C.AMP_DEG = 12;          % amplitudo ayunan bebas
+C.N_AYUN = 3;
 C.REKAM_AYUN_S = 20;
 C.GRAFIK_LANGSUNG = true; % grafik real-time selama uji; false = grafik digambar sesudah tiap uji
 C.GAMBAR_MAKS_S = 0.30;  % grafik live hanya jika jeda loop saat menggambar <= ini (diukur sebelum motor menyala)
@@ -100,13 +96,11 @@ try
     [lim, D] = rel_otomatis(a, S, C, D, ub);
     if isempty(lim), return; end
     deadzone_posisi(a, S, C, lim, D, ub);
-    capStep = max(C.CAP_STEP, a.status().cap);
-    u = round((max(ub) + C.LEVEL_STEP*(capStep - max(ub)))*S.konfig.duty_level)/S.konfig.duty_level;
-    u = min(unique(u), capStep);
-    if numel(u) < 3 || min(diff(u)) < 0.03
-        fprintf(2, ['Duty step %s terlalu rapat (u_b %.2f, CAP_STEP %.2f): minimal 3 level berbeda.\n' ...
-            'Ubah C.CAP_STEP atau C.LEVEL_STEP di awal file ini, lalu ulangi di sesi baru.\n'], ...
-            mat2str(u, 3), max(ub), capStep);
+    st = a.status();
+    u = round((max(ub) + C.LEVEL_STEP*(st.cap - max(ub)))*S.konfig.duty_level)/S.konfig.duty_level;
+    if u(2) - u(1) < 0.03
+        fprintf(2, ['CAP %.2f terlalu dekat dengan u_b %.2f: level step tidak cukup berbeda.\n' ...
+            'Naikkan C.CAP di awal file ini, lalu ulangi di sesi baru.\n'], st.cap, max(ub));
         return
     end
     if ~tanda_theta(a, S, C, lim, D, u(1)), return; end
@@ -444,14 +438,6 @@ end
 function uji_step(a, S, C, lim, D, u)
 disp(newline + "[5] UJI STEP MOTOR");
 fprintf('  duty %s, %d ms, per duty per arah: %s\n', mat2str(u, 3), C.STEP_MS, strjoin(C.HENTI_STEP, ' '));
-% Duty dinaikkan bertahap (kecil -> besar). Firmware tetap mengerem lebih awal jika cart akan
-% melewati batas aman (BATAS_PREDIKSI, memakai TSTOP); jika tetap lewat, uji berhenti (error).
-capLama = a.status().cap;
-if max(u) > capLama + 1e-6
-    fprintf('  CAP dinaikkan sementara %.2f -> %.2f selama uji step.\n', capLama, max(u));
-    a.tanya(sprintf('CAP %.4f', max(u)));
-end
-kembali = onCleanup(@() cap_kembali(a, capLama));   % CAP dikembalikan, juga jika ada error
 rentang = diff(lim);
 for duty = u
     for henti = C.HENTI_STEP
@@ -471,27 +457,24 @@ end
 
 function ayun(a, S, C, lim, D, kpr)
 disp(newline + "[6] AYUNAN BEBAS - cart memompa ayunan, lalu direm selama perekaman");
+amp = round(C.AMP_DEG/360*kpr);
 d = max(D);                    % PUMP bolak-balik: duty yang cukup untuk kedua arah
 cap = a.status().cap;
-for ampDeg = C.AMP_DEG
-    amp = round(ampDeg/360*kpr);
-    fprintf('  Amplitudo target %d derajat, %d ulangan\n', ampDeg, C.N_AYUN);
-    for i = 1:C.N_AYUN
-        ke(a, round(mean(lim)), D);
-        tunggu_diam(a, 'batang');
-        h = uji(a, sprintf('PUMP %.4f %d 15000 %d', d, amp, round(1e3*C.REKAM_AYUN_S)), 25 + C.REKAM_AYUN_S);
-        S.simpanUji(h, 'ayun');
-        switch h.alasan
-            case 'AMPLITUDO'
-            case 'WAKTU_HABIS'
-                fprintf(2, '  Amplitudo %d derajat tidak tercapai dalam 15 s.\n', ampDeg);
-                d = min(cap, d + 0.05);
-                fprintf('  Duty pompa dinaikkan ke %.3f untuk ulangan berikutnya.\n', d);
-            case 'BATAS_PREDIKSI'
-                fprintf(2, '  Cart mencapai batas saat memompa; amplitudo mungkin lebih kecil dari target.\n');
-            otherwise
-                error('auto:Gagal', 'uji ayun berhenti: %s', h.alasan);
-        end
+for i = 1:C.N_AYUN
+    ke(a, round(mean(lim)), D);
+    tunggu_diam(a, 'batang');
+    h = uji(a, sprintf('PUMP %.4f %d 15000 %d', d, amp, round(1e3*C.REKAM_AYUN_S)), 25 + C.REKAM_AYUN_S);
+    S.simpanUji(h, 'ayun');
+    switch h.alasan
+        case 'AMPLITUDO'
+        case 'WAKTU_HABIS'
+            fprintf(2, '  Amplitudo %d derajat tidak tercapai dalam 15 s.\n', C.AMP_DEG);
+            d = min(cap, d + 0.05);
+            fprintf('  Duty pompa dinaikkan ke %.3f untuk ulangan berikutnya.\n', d);
+        case 'BATAS_PREDIKSI'
+            fprintf(2, '  Cart mencapai batas saat memompa; amplitudo mungkin lebih kecil dari target.\n');
+        otherwise
+            error('auto:Gagal', 'uji ayun berhenti: %s', h.alasan);
     end
 end
 end

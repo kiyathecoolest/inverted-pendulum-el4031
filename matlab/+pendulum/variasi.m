@@ -14,12 +14,4 @@ for i = 1:numel(ubah)
     end
     V{i} = Q;
 end
-% rho (bagian uc dari gesekan) yang belum teridentifikasi: uji kedua ujung selangnya
-% (identifikasi.m, jackknife data coast). Nilai diganti, bukan dikali.
-if isfield(P, 'rho_teridentifikasi') && ~P.rho_teridentifikasi && all(isfield(P, {'rho_bawah', 'rho_atas'}))
-    for r = [P.rho_bawah, P.rho_atas]
-        Q = P; Q.rho_gesekan = r;
-        V{end+1} = Q; %#ok<AGROW>
-    end
-end
 end
