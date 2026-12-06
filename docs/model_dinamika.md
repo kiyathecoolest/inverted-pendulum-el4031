@@ -12,7 +12,7 @@ $$
 \begin{bmatrix} M_p & ml\cos\theta \\ ml\cos\theta & J_p \end{bmatrix}
 \begin{bmatrix} \ddot x \\ \ddot\theta \end{bmatrix}
 =
-\begin{bmatrix} F_m - F_f\,\mathrm{sign}(\dot x) + ml\sin\theta\,\dot\theta^2 \\ -b_\theta\dot\theta - T_k\tanh(\dot\theta/0.02) - mgl\sin\theta \end{bmatrix}
+\begin{bmatrix} F_m - F_f\,\mathrm{sign}(\dot x) + ml\sin\theta\,\dot\theta^2 \\ -b_\theta\dot\theta - T_k\tanh(\dot\theta/0.02) - b_2\dot\theta|\dot\theta| - mgl\sin\theta \end{bmatrix}
 $$
 
 - Motor menyala: $F_m = k_u\,\mathrm{sign}(u)\max(|u|-u_{dz},0) - b_{eq}\dot x$. Motor dilepas (duty 0): $F_m = -b_x\dot x$.
@@ -28,7 +28,7 @@ Firmware memakai PWM 1 kHz dengan kompensasi deadzone, **bukan** PDM 100 Hz sepe
 | $M$, $m$, $L$, $l$ | timbang / ukur, 3 kali | `lab_kalibrasi` menu 11 |
 | $M_p$ | $M+m$ | — ($J_m/r^2$ tidak terpisah; diuji lewat variasi `M_cart ×1.15`) |
 | $J_p$ | $mgl/\omega^2$ | ayunan bebas, cart diklem (menu 5) |
-| $b_\theta$, $T_k$ | $b_{\theta,id}J_p$, $f_{p}J_p$ | redaman ayunan (menu 5) |
+| $b_\theta$, $T_k$, $b_2$ | $b_{\theta,id}J_p$, $f_{p}J_p$, $b_{2,id}J_p$ | redaman ayunan pada beberapa amplitudo; $b_2=0$ kecuali AIC mendukung |
 | $k_u$, $b_{eq}$ | $M_pK/\tau$, $M_p/\tau$ | step motor (menu 8) |
 | $F_f$ | $k_u\rho u_c$ | deadzone + coast (menu 7, 8) |
 | $u_{dz}$ | $(1-\rho)u_c$ | bagian deadzone dari driver (duty) |

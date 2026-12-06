@@ -340,7 +340,17 @@ for i = 1:height(T)
     ym = sim_ayun(q, t);
     rmse = rad2deg(sqrt(mean((ym - y).^2)));
     W(end+1, :) = [q(1:3), rmse]; %#ok<AGROW>
-    R(end+1) = struct('t', t, 'y', y, 'q', q, 'A0', A1, 'nama', T.berkas{i}); %#ok<AGROW>
+    % Kondisi awal untuk model bersama (redaman_amplitudo). Pada ayunan besar, kondisi awal
+    % dari model tanpa b2 bias, jadi ayunan > 20 deg difit ulang dengan b2 bebas.
+    ic = q(4:6);
+    if A1 > deg2rad(20)
+        sk7 = [sk(1:3), 0.05, sk(4:6)];
+        b7 = @(p) mean((sim_ayun([abs(p(1:4)), p(5:7)].*sk7, t) - y).^2);
+        p7 = fminsearch(b7, [q(1:3)./sk(1:3), 0.3, q(4:6)./sk(4:6)], opt);
+        q7 = [abs(p7(1:4)), p7(5:7)].*sk7;
+        ic = q7(5:7);
+    end
+    R(end+1) = struct('t', t, 'y', y, 'q', [q(1:3), ic], 'A0', A1, 'nama', T.berkas{i}); %#ok<AGROW>
     fprintf('%s: A0=%.1f deg, w=%.4f rad/s, b=%.4f 1/s, fp=%.4f rad/s^2, RMSE=%.3f deg\n', ...
         T.berkas{i}, rad2deg(A1), q(1:3), rmse);
     fprintf('    periode tiap siklus (s): %s\n', strjoin(compose('%.4f', periode), ' '));
@@ -400,15 +410,21 @@ sk = [P.b_theta + 0.01, P.fp_theta + 0.01, 0.05];
 N = sum(arrayfun(@(r) numel(r.y), R));
 sse = @(b) sum(arrayfun(@(r) sum((sim_ayun([P.omega, b, r.q(4:6)], r.t) - r.y).^2), R));
 [q2, e2] = fminsearch(@(p) sse([abs(p(1:2)).*sk(1:2), 0]), [1 1], opt);
-[q3, e3] = fminsearch(@(p) sse(abs(p).*sk), [abs(q2) 0.1], opt);
+e3 = inf;
+for awal = [abs(q2) 0.3; 0.3 0.3 3; 0.1 0.1 10]'     % multi-start: b dan b2 saling menukar
+    [q, e] = fminsearch(@(p) sse(abs(p).*sk), awal', opt);
+    if e < e3, e3 = e; q3 = q; end
+end
 b2m = [abs(q2).*sk(1:2), 0];
 b3m = abs(q3).*sk;
 aic2 = N*log(e2/N) + 2*2;
 aic3 = N*log(e3/N) + 2*3;
-pakai = aic2 - aic3 > 10;
+% Sampel berurutan saling berkorelasi, jadi AIC saja terlalu mudah memilih b2.
+% Syarat tambahan: b2 harus menurunkan SSE minimal 10%.
+pakai = aic2 - aic3 > 10 && e3 < 0.9*e2;
 if pakai, m = b3m; else, m = b2m; end
-fprintf('       Model semua amplitudo (%.0f-%.0f deg): b=%.4f, fp=%.4f, b2=%.4f; AIC tanpa b2 %.0f, dengan b2 %.0f\n', ...
-    rad2deg(min(A0)), rad2deg(max(A0)), b3m, aic2, aic3);
+fprintf(['       Model semua amplitudo (%.0f-%.0f deg): b=%.4f, fp=%.4f, b2=%.4f; AIC tanpa b2 %.0f, ' ...
+    'dengan b2 %.0f, SSE turun %.0f%%\n'], rad2deg(min(A0)), rad2deg(max(A0)), b3m, aic2, aic3, 100*(1 - e3/e2));
 fprintf('       RMSE per ayunan (model bersama): %s deg\n', strjoin(arrayfun(@(r) sprintf('%.0f deg: %.3f', ...
     rad2deg(r.A0), rad2deg(sqrt(mean((sim_ayun([P.omega, m, r.q(4:6)], r.t) - r.y).^2)))), R, ...
     'UniformOutput', false), ', '));
@@ -491,7 +507,7 @@ for k = 1:numel(t)
     a = a + h/6*(a1 + 2*a2 + 2*a3 + a4);
     d = d + h/6*(d1 + 2*d2 + 2*d3 + d4);
 end
-y = y + p(6);
+y = y + p(7);
 end
 
 %% ======================= DEADZONE (AMBANG MULAI BERGERAK) =======================
@@ -651,7 +667,8 @@ for arah = [1 -1]
     % Residu per duty: pola terhadap duty berarti gaya per duty tidak konstan (ku bergantung u).
     lv = unique(duty);
     rl = arrayfun(@(d) 1e3*nilai_motor(p, C(abs(duty - d) < 1e-9)), lv);
-    fprintf('  RMSE per duty (mm): %s\n', strjoin(compose('%.3f: %.2f', [lv(:) rl(:)]'), ', '));
+    fprintf('  RMSE per duty (mm): %s\n', strjoin(arrayfun(@(d, r) sprintf('%.3f: %.2f', d, r), ...
+        lv(:), rl(:), 'UniformOutput', false), ', '));
     if numel(lv) >= 3 && max(rl) > 3*min(rl) && max(rl) > 1
         fprintf(2, '  PERIKSA: error sangat berbeda antar duty; model K(u - uc) mungkin tidak berlaku di semua duty.\n');
     end

@@ -18,7 +18,7 @@ auto_kalibrasi('COM5', '2026-12-06_alat2');   % pakai nama sesi BARU setiap kali
 | b. Skala sudut | Tahan cart. Putar batang **satu putaran penuh** (arah bebas), lepaskan, biarkan diam sendiri, Enter. Lalu satu putaran balik, Enter. **Tidak perlu tanda acuan dan PPR:** posisi menggantung diam selalu sama karena gravitasi | Menu 4 |
 | c. Titik nol cart | Dorong cart ke ujung A sampai mentok (cara yang sama dengan `lab_kendali`), Enter. Geser ke tengah, Enter | Menu 2 (sebagian) |
 
-**Bagian 2 — daya motor MENYALA (otomatis, sekitar 13–18 menit).** Satu orang tetap memegang pemutus daya.
+**Bagian 2 — daya motor MENYALA (otomatis, sekitar 18–25 menit).** Satu orang tetap memegang pemutus daya.
 
 | Urutan | Yang dilakukan alat | Menggantikan |
 |---|---|---|
@@ -27,8 +27,8 @@ auto_kalibrasi('COM5', '2026-12-06_alat2');   % pakai nama sesi BARU setiap kali
 | 3. **Batas rel aman** | Cart berjalan dengan **duty 1** (CAP dinaikkan sementara ke 1 hanya untuk langkah ini, lalu dikembalikan) ke A, ke B, lalu ke A lagi, **sampai macet di pembatas hardware** ujung rel (diam 300 ms). Setelah tiap ujung, cart langsung kembali ke tengah dengan duty gerak biasa. Batas aman = 5% panjang rel ke dalam dari tiap ujung. Dua kali ke A juga memeriksa count yang hilang (bandingkan dengan titik nol tangan = 0). **Anggapan:** pembatas hardware menghentikan cart di ujung tetapi motor masih bisa menarik cart menjauh dari ujung | Menu 2 dan 10 |
 | 3b. Deadzone sepanjang rel | Uji $u_b$ di 5 posisi merata di daerah aman (terluar ±5% atau minimal 120 count ke dalam dari batas aman), 2 ulangan per arah. Gesekan biasanya lebih berat ke ujung, jadi nilai tengah saja bisa terlalu kecil. Hasil per posisi di `titik_deadzone_posisi.csv`; `identifikasi` memberi `ub_plus/ub_minus` (rata-rata posisi), `ub_maks_*` (titik terberat), dan `ub_poli_*` jika terbukti bergantung posisi. Jika ada titik yang tidak bergerak sampai CAP, daerah aman perlu dipersempit (`C.MARGIN`) | Menu 7 |
 | 4. Tanda θ | Cart didorong singkat ke +x dan −x. Batang harus tertinggal ke arah sebaliknya; jika tidak, tanda θ dibalik lewat program | Menu 1 dan bagian 4.8 |
-| 5. Uji step | 2 tingkat duty × 2 arah × (2 direm + 1 dilepas). Cart dipindah otomatis ke posisi awal dan menunggu batang diam | Menu 8 |
-| 6. Ayunan bebas | Cart memompa ayunan sampai 12°, lalu **direm** dan ayunan bebas direkam 20 s. Tidak perlu klem | Menu 5 |
+| 5. Uji step | **4 tingkat duty sampai 1,0** × 2 arah × (2 direm + 1 dilepas). CAP dinaikkan sementara ke `CAP_STEP` (1,0) hanya selama uji ini, lalu dikembalikan. Duty naik dari kecil ke besar; firmware tetap mengerem lebih awal jika cart akan melewati batas aman. Cart dipindah otomatis ke posisi awal dan menunggu batang diam | Menu 8 |
+| 6. Ayunan bebas | Cart memompa ayunan sampai **12°, 30°, dan 50°** (2 ulangan per amplitudo), lalu **direm** dan ayunan bebas direkam 20 s. Tidak perlu klem | Menu 5 |
 
 Setelah itu `identifikasi` dijalankan otomatis.
 
@@ -40,7 +40,9 @@ $$k_x\;[\text{m/count}]=\frac{c\;[\text{rad/count}]}{\omega^2/g\;[\text{rad/m}]}
 
 Konsekuensinya, $c$ tidak lagi bisa dipakai untuk memeriksa skala (dia sudah dipakai untuk menghitungnya), tetapi **tandanya** tetap diperiksa. Jika ingin pemeriksa terpisah, jalankan menu 3 `lab_kalibrasi` di sesi yang sama: data penggaris otomatis dipakai dan $c$ kembali menjadi pemeriksa.
 
-**Nilai yang ditetapkan tim** (bagian atas `auto_kalibrasi.m`, bukan hasil ukur): CAP 0,47 (boleh naik sampai 0,70 dengan persetujuan jika cart tidak bergerak), TSTOP 150 ms, margin rel 5%, duty pencarian ujung rel 1 (`DUTY_REL`), duty pindah posisi = $u_b$ + 0,10 per arah, deadzone 5 posisi × 2 ulangan, level step, amplitudo ayunan 12°. Ubah di sana jika perlu.
+**Nilai yang ditetapkan tim** (bagian atas `auto_kalibrasi.m`, bukan hasil ukur): CAP 0,47 (boleh naik sampai 0,70 dengan persetujuan jika cart tidak bergerak), TSTOP 150 ms, margin rel 5%, duty pencarian ujung rel 1 (`DUTY_REL`), duty pindah posisi = $u_b$ + 0,10 per arah, deadzone 5 posisi × 2 ulangan, duty step tertinggi 1 (`CAP_STEP`) dengan level `[0,15 0,4 0,7 1]`, amplitudo ayunan 12°, 30°, 50°. Ubah di sana jika perlu.
+
+**Mengapa sampai duty 1 dan amplitudo besar** (pelajaran dari protokol kit lain, rev3 dan amandemen rev3.0, 4 Des 2026): model yang hanya diidentifikasi pada duty kecil dan ayunan kecil bisa cocok dengan datanya, tetapi gagal memprediksi swing-up yang memakai duty sampai 1 dan ayunan besar. Simulasi juga membatasi duty kontroler pada duty tertinggi yang teruji. Dengan dua tingkat duty saja, $K$, $u_c$, dan $\tau$ mudah saling menukar; `identifikasi` sekarang mencetak korelasinya dan memperingatkan jika |korelasi| > 0,95.
 
 **Jika berhenti di tengah:** pesan merah menjelaskan penyebabnya. Data yang sudah direkam tetap tersimpan. Perbaiki penyebabnya, lalu ulangi di **sesi baru**. Untuk mengulang satu uji saja, menu lama di bawah (`lab_kalibrasi`) tetap bisa dipakai.
 
@@ -221,6 +223,8 @@ $$\ddot\theta=-\omega^2\sin\theta-b\dot\theta-f_p\,\mathrm{sgn}(\dot\theta)$$
 
 Di kode, `sgn` dihaluskan dengan `tanh`. Periode tiap siklus juga ditampilkan, sehingga siklus yang terlewat langsung terlihat.
 
+**Redaman bergantung amplitudo.** Jika ada ≥ 3 ayunan, dengan amplitudo terbesar ≥ 20° dan ≥ 2× amplitudo terkecil, `identifikasi` memfit satu model untuk semua ayunan dengan suku tambahan $b_2\dot\theta|\dot\theta|$. $b_2$ hanya dipakai jika AIC turun lebih dari 10; jika tidak, $b_2=0$. Nilai $b$, $f_p$ (dan $b_2$) dari model bersama inilah yang disimpan, karena berlaku di seluruh rentang amplitudo. Simulasi memakai $b_2$; model linear tidak terpengaruh karena suku ini nol di titik kerja. Menu 5 manual (10–15°) tidak memenuhi syarat ini, jadi $b$ dan $f_p$ dari menu 5 hanya berlaku pada amplitudo kecil.
+
 **Layak jika** periode antar siklus konsisten (simpangan baku ≤ 2%), model dan data berhimpit di `ayun.png`, dan ω antar ulangan mirip. Teori batang seragam 0,32 m (T = 0,9266 s) hanya **pembanding**. Jika berbeda jauh tetapi datanya konsisten, cek panjang dari poros, distribusi massa, dan bagian lain yang ikut berputar. Jangan mengganti hasil ukur dengan nilai teori.
 
 Perbedaan posisi diam juga penting. Jika posisi diam berbeda-beda karena gesekan, titik tegak ikut bergeser dan cart bisa ikut menjauh dari tengah.
@@ -260,7 +264,7 @@ $x$ di sini adalah jarak dari posisi awal. Program mencocokkan **posisi**, bukan
 4. **Tunggu batang benar-benar diam sebelum setiap uji.** Data yang sama dipakai untuk mencari $c$.
 5. Naikkan CAP bertahap di menu 9. **Jangan langsung ke 1.**
 
-**Cek hasil:** ulangan terakhir tiap kelompok tidak dipakai untuk fitting, hanya untuk **validasi**. Lihat `motor.png`, RMSE, dan R². Jika error validasi lebih dari 2× error fitting, model belum bisa dipercaya. R² yang tinggi saja belum cukup, karena posisi selalu bertambah. Cek juga apakah error membesar di posisi atau duty tertentu.
+**Cek hasil:** `identifikasi` mencetak korelasi $K$–$u_c$–$\tau$ (peringatan jika > 0,95: perlebar rentang duty) dan RMSE per duty (peringatan jika error sangat berbeda antar duty: gaya per duty mungkin tidak konstan). Ulangan terakhir tiap kelompok tidak dipakai untuk fitting, hanya untuk **validasi**. Lihat `motor.png`, RMSE, dan R². Jika error validasi lebih dari 2× error fitting, model belum bisa dipercaya. R² yang tinggi saja belum cukup, karena posisi selalu bertambah. Cek juga apakah error membesar di posisi atau duty tertentu.
 
 **Jarak berhenti:** MATLAB membandingkan jarak pengereman dengan kecepatan saat motor dihentikan, lalu menyarankan TSTOP (faktor aman 1,5 + 20 ms, minimum 80 ms). Saran ini hanya berlaku untuk kecepatan yang sudah diuji. Naikkan duty dengan TSTOP lama, dan **jangan kurangi TSTOP** hanya karena hasil pada duty rendah.
 
@@ -272,6 +276,8 @@ $$\rho=\frac{f_c}{K u_c/\tau}$$
 - $\rho\approx0$: $u_c$ terutama berasal dari **driver**, jadi kompensasinya mengikuti arah **input**.
 
 Ini penting karena kompensasi yang salah arah bisa membuat cart bergetar atau mendorong terlalu kuat saat berbalik arah. Rumus ini adalah pendekatan. Jika $\rho$ di luar 0–1, periksa data dan modelnya dulu.
+
+**Ketidakpastian $\rho$.** Fase coast biasanya pendek, sehingga $f_c$ dan $f_v$ bisa saling menukar. `identifikasi` menghitung selang ±2 SE dengan *jackknife* (setiap uji coast dikeluarkan satu per satu). $\rho$ dianggap **teridentifikasi** jika lebar setengah selangnya ≤ 0,2 dan nilainya di 0–1. Jika tidak, nilainya tetap disimpan karena dibutuhkan model, tetapi ditandai `rho_teridentifikasi = false`, dan `pendulum.variasi` menambah dua variasi desain di ujung bawah dan atas selang. Cara memperbaikinya: coast yang lebih panjang (duty lebih tinggi, ruang berhenti cukup).
 
 ### Mengapa duty, bukan nilai PWM?
 Semua input motor dinyatakan sebagai **duty cycle** $u\in[-1,1]$, termasuk $u_b$, $u_c$, CAP, dan batas teruji. Nilai timer hanya dipakai di fungsi `motor()` pada firmware:
