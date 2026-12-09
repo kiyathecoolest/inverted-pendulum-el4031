@@ -1,0 +1,23 @@
+{
+  "duty_level": 256,
+  "pwm_hz": 1000,
+  "sx": 1,
+  "kalibrasi": "otomatis",
+  "spek_pendulum_ppr": 1000,
+  "spek_cart_ppr": 600,
+  "spek_pulley_gigi": 20,
+  "spek_pitch_mm": 5,
+  "massa_cart_kg": 0.32,
+  "massa_batang_kg": 0.175,
+  "l_pm_m": 0.16,
+  "panjang_batang_m": 0.32,
+  "rad_per_count_auto": 0.0015707963267948967,
+  "sudut_dari_spek": true,
+  "lim": [
+    158,
+    4958
+  ],
+  "rel_manual_x_cm": 10,
+  "rel_setengah_cm": 10,
+  "sm": -1
+}
