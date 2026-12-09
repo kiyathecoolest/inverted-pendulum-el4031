@@ -110,6 +110,7 @@ else
 end
 
 disp(newline + "================ BAGIAN 2: OTOMATIS, DAYA MOTOR MENYALA ================");
+sesi_aktif(S, C);         % dipakai intervensi dan pemulihan setelah ESP32 reset
 siapkan_grafik(a, C);
 disp('Cart harus di sekitar tengah rel dan batang menggantung diam.');
 if ~alat.siap_motor(a), disp('Dibatalkan.'); return; end
@@ -145,6 +146,8 @@ catch e
         else
             fprintf(2, '\nBERHENTI: %s\n', e.message);
         end
+        % Uji yang gagal sudah ditanyakan ke operator (intervensi); sampai di sini hanya jika
+        % operator memilih berhenti, atau perintah pengaturan (bukan uji) ditolak ESP32.
         fprintf(2, 'Data yang sudah direkam tetap tersimpan. Perbaiki penyebabnya, lalu ulangi di sesi baru.\n');
         return
     end
@@ -306,16 +309,20 @@ while true
         S.simpanUji(h, 'arah', arahList(j));
         hasil{j} = h.alasan;
         if strcmp(h.alasan, 'TIDAK_BERGERAK')
-            if ~naik_cap(a, C), return; end
+            if ~naik_cap(a, C)
+                intervensi(a, 'TIDAK_BERGERAK', 'Uji arah motor', 'ub');
+                dibalik = false;
+            end
             break
         end
-        if ~any(strcmp(h.alasan, {'ARAH_BENAR', 'ARAH_SALAH'}))
-            fprintf(2, '  Uji berhenti: %s. Cari penyebabnya.\n', h.alasan);
-            return
+        if h.stop || ~any(strcmp(h.alasan, {'ARAH_BENAR', 'ARAH_SALAH'}))
+            intervensi(a, alasan_uji(h), 'Uji arah motor', 'ub');
+            dibalik = false;
+            break
         end
         pause(0.5);
     end
-    if strcmp(hasil{end}, 'TIDAK_BERGERAK') || isempty(hasil{2}), continue; end
+    if isempty(hasil{2}) || ~any(strcmp(hasil{2}, {'ARAH_BENAR', 'ARAH_SALAH'})), continue; end
     if all(strcmp(hasil, 'ARAH_BENAR'))
         st = a.status();
         S.simpanKonfig('sm', st.sm);
@@ -323,13 +330,10 @@ while true
         ok = true;
         return
     end
-    if ~all(strcmp(hasil, 'ARAH_SALAH'))
-        fprintf(2, '  GAGAL: kedua arah tidak konsisten. Cek IN1/IN2, driver, dan encoder cart.\n');
-        return
-    end
-    if dibalik
-        fprintf(2, '  GAGAL: arah masih salah setelah tanda motor dibalik. Cek IN1/IN2 dan encoder cart.\n');
-        return
+    if ~all(strcmp(hasil, 'ARAH_SALAH')) || dibalik
+        intervensi(a, 'ARAH_TIDAK_KONSISTEN', 'Uji arah motor', 'ub');
+        dibalik = false;
+        continue
     end
     st = a.status();
     disp('  Motor terbalik di kedua arah. Tanda motor dibalik lewat program, lalu diuji ulang.');
@@ -349,12 +353,16 @@ while i < C.N_DZ
         h = uji(a, sprintf('DZ %d', arah), 20);
         S.simpanUji(h, 'deadzone', arah);
         if strcmp(h.alasan, 'TIDAK_BERGERAK')
-            if ~naik_cap(a, C), ub = []; return; end
+            if ~naik_cap(a, C)
+                intervensi(a, 'TIDAK_BERGERAK', 'Uji deadzone di tengah', 'ub');
+            end
             i = i - 1;
             break
         end
         if h.stop || ~strcmp(h.alasan, 'BERGERAK')
-            fprintf(2, '  Dihentikan: %s\n', h.alasan); ub = []; return
+            intervensi(a, alasan_uji(h), 'Uji deadzone di tengah', 'ub');
+            i = i - 1;
+            break
         end
         U{(arah < 0) + 1}(end+1) = ub_uji(h, arah);
         pause(0.8);
@@ -438,11 +446,16 @@ for i = 1:numel(pos)
     U = {[], []};
     for ul = 1:C.DZ_ULANG_POSISI
         for arah = [1 -1]
-            ke(a, pos(i), D);
-            pause(0.5);
-            h = uji(a, sprintf('DZ %d', arah), 20);
-            S.simpanUji(h, 'deadzone', arah);
-            if h.stop, error('auto:Gagal', 'uji deadzone dihentikan'); end
+            konteks = sprintf('Deadzone di %d count arah %+d', pos(i), arah);
+            while true
+                ke(a, pos(i), D);
+                pause(0.5);
+                h = uji(a, sprintf('DZ %d', arah), 20);
+                S.simpanUji(h, 'deadzone', arah);
+                if ~h.stop && any(strcmp(h.alasan, {'BERGERAK', 'TIDAK_BERGERAK', 'BATAS_PREDIKSI'})), break; end
+                if intervensi(a, alasan_uji(h), konteks, 'ul') == 'l', h = []; break; end
+            end
+            if isempty(h), continue; end
             switch h.alasan
                 case 'BERGERAK'
                     U{(arah < 0) + 1}(end+1) = ub_uji(h, arah);
@@ -451,8 +464,6 @@ for i = 1:numel(pos)
                     fprintf(2, '    %d count arah %+d: TIDAK bergerak sampai CAP\n', pos(i), arah);
                 case 'BATAS_PREDIKSI'
                     fprintf(2, '    %d count arah %+d: terlalu dekat batas, uji ini tidak dipakai\n', pos(i), arah);
-                otherwise
-                    error('auto:Gagal', 'uji deadzone berhenti: %s', h.alasan);
             end
         end
     end
@@ -480,10 +491,11 @@ function ujung = cari_ujung(a, S, C, arah)
 % Jalan ke satu arah dengan C.DUTY_REL sampai cart macet (kecepatan 0 selama 300 ms).
 % Ujung rel punya pembatas hardware yang menghentikan cart, jadi macet = ujung.
 for langkah = 1:C.MAKS_LANGKAH_REL
-    h = uji(a, sprintf('CARI %d %.4f 20000 %d', arah, C.DUTY_REL, C.BERAT_PERSEN), 35);
-    S.simpanUji(h, 'rel', arah, C.DUTY_REL);
-    if h.stop || ~any(strcmp(h.alasan, alat.Sesi.alasanValid('rel')))
-        error('auto:Gagal', 'pencarian rel berhenti: %s', h.alasan);
+    while true
+        h = uji(a, sprintf('CARI %d %.4f 20000 %d', arah, C.DUTY_REL, C.BERAT_PERSEN), 35);
+        S.simpanUji(h, 'rel', arah, C.DUTY_REL);
+        if ~h.stop && any(strcmp(h.alasan, alat.Sesi.alasanValid('rel'))), break; end
+        intervensi(a, alasan_uji(h), sprintf('Pencarian ujung %s', nama_ujung(arah)), 'u');
     end
     [ujung, ~] = a.posisi();
     if ~strcmp(h.alasan, 'WAKTU_HABIS'), return; end
@@ -494,36 +506,43 @@ end
 function ok = tanda_theta(a, S, ~, lim, D, u)
 % Cart dipercepat ke +x: batang yang menggantung harus tertinggal ke -x, jadi theta awalnya negatif.
 disp(newline + "[4] TANDA THETA dari gerak cart");
-ok = false;
-hasil = zeros(1, 2);
 arahList = [1 -1];
-for j = 1:2
-    arah = arahList(j);
-    ke(a, round(mean(lim) - arah*0.2*diff(lim)), D);
-    tunggu_diam(a, 'batang');
-    h = uji(a, sprintf('STEP %.4f 150 R 1500', arah*u), 10);
-    S.simpanUji(h, 'tanda', arah, u, 'R');
-    if h.stop || ~any(strcmp(h.alasan, alat.Sesi.alasanValid('tanda')))
-        error('auto:Gagal', 'uji tanda berhenti: %s', h.alasan);
+while true
+    hasil = zeros(1, 2);
+    for j = 1:2
+        arah = arahList(j);
+        while true
+            ke(a, round(mean(lim) - arah*0.2*diff(lim)), D);
+            tunggu_diam(a, 'batang');
+            h = uji(a, sprintf('STEP %.4f 150 R 1500', arah*u), 10);
+            S.simpanUji(h, 'tanda', arah, u, 'R');
+            gagal = '';
+            if h.stop || ~any(strcmp(h.alasan, alat.Sesi.alasanValid('tanda')))
+                gagal = alasan_uji(h);
+            else
+                ct = h.data(:, 5);
+                pra = h.data(:, 3) == 0;
+                dct = ct(~pra) - mean(ct(pra));
+                k = find(abs(dct) >= max(3, 0.2*max(abs(dct))), 1);
+                if isempty(k), gagal = 'BATANG_TIDAK_BEREAKSI'; end
+            end
+            if isempty(gagal), break; end
+            intervensi(a, gagal, sprintf('Uji tanda theta arah %+d', arah), 'u');
+        end
+        hasil(j) = sign(dct(k));
+        fprintf('  dorong %+d: theta awalnya %+d\n', arah, hasil(j));
     end
-    ct = h.data(:, 5);
-    pra = h.data(:, 3) == 0;
-    dct = ct(~pra) - mean(ct(pra));
-    k = find(abs(dct) >= max(3, 0.2*max(abs(dct))), 1);
-    if isempty(k), error('auto:Gagal', 'batang tidak bereaksi pada uji tanda. Cek encoder sudut.'); end
-    hasil(j) = sign(dct(k));
-    fprintf('  dorong %+d: theta awalnya %+d\n', arah, hasil(j));
-end
-st = a.status();
-if isequal(hasil, -arahList)
-    sT = st.st;
-elseif isequal(hasil, arahList)
-    sT = -st.st;
-    a.tanya(sprintf('SIGN T %d', sT));
-    disp('  Tanda theta dibalik lewat program.');
-else
-    fprintf(2, '  GAGAL: hasil dua arah tidak konsisten. Cek encoder sudut dan batang (longgar?).\n');
-    return
+    st = a.status();
+    if isequal(hasil, -arahList)
+        sT = st.st;
+        break
+    elseif isequal(hasil, arahList)
+        sT = -st.st;
+        a.tanya(sprintf('SIGN T %d', sT));
+        disp('  Tanda theta dibalik lewat program.');
+        break
+    end
+    intervensi(a, 'TANDA_TIDAK_KONSISTEN', 'Uji tanda theta', 'u');
 end
 S.simpanKonfig('st', sT);
 fprintf('  Tanda theta %+d: mendorong ujung bawah batang ke +x menaikkan theta.\n', sT);
@@ -534,7 +553,7 @@ function uji_step(a, S, C, lim, D, u)
 disp(newline + "[5] UJI STEP MOTOR");
 fprintf('  duty %s, %d ms, per duty per arah: %s\n', mat2str(u, 3), C.STEP_MS, strjoin(C.HENTI_STEP, ' '));
 % Duty dinaikkan bertahap (kecil -> besar). Firmware tetap mengerem lebih awal jika cart akan
-% melewati batas aman (BATAS_PREDIKSI, memakai TSTOP); jika tetap lewat, uji berhenti (error).
+% melewati batas aman (BATAS_PREDIKSI, memakai TSTOP). Uji yang gagal ditanyakan ke operator.
 capLama = a.status().cap;
 if max(u) > capLama + 1e-6
     fprintf('  CAP dinaikkan sementara %.2f -> %.2f selama uji step.\n', capLama, max(u));
@@ -546,12 +565,14 @@ for duty = u
     for henti = C.HENTI_STEP
         for arah = [1 -1]
             if arah > 0, mulai = lim(1) + 0.1*rentang; else, mulai = lim(2) - 0.1*rentang; end
-            ke(a, round(mulai), D);
-            tunggu_diam(a, 'batang');
-            h = uji(a, sprintf('STEP %.4f %d %s', arah*duty, C.STEP_MS, henti{1}), 10);
-            S.simpanUji(h, 'step', arah, duty, henti{1});
-            if h.stop || h.lewat || ~any(strcmp(h.alasan, alat.Sesi.alasanValid('step')))
-                error('auto:Gagal', 'uji step berhenti: %s', h.alasan);
+            while true
+                ke(a, round(mulai), D);
+                tunggu_diam(a, 'batang');
+                h = uji(a, sprintf('STEP %.4f %d %s', arah*duty, C.STEP_MS, henti{1}), 10);
+                S.simpanUji(h, 'step', arah, duty, henti{1});
+                if ~h.stop && ~h.lewat && any(strcmp(h.alasan, alat.Sesi.alasanValid('step'))), break; end
+                konteks = sprintf('Step duty %.3f arah %+d henti %s', duty, arah, henti{1});
+                if intervensi(a, alasan_uji(h), konteks, 'ul') == 'l', break; end
             end
         end
     end
@@ -566,20 +587,22 @@ for ampDeg = C.AMP_DEG
     amp = round(ampDeg/360*kpr);
     fprintf('  Amplitudo target %d derajat, %d ulangan\n', ampDeg, C.N_AYUN);
     for i = 1:C.N_AYUN
-        ke(a, round(mean(lim)), D);
-        tunggu_diam(a, 'batang');
-        h = uji(a, sprintf('PUMP %.4f %d 15000 %d', d, amp, round(1e3*C.REKAM_AYUN_S)), 25 + C.REKAM_AYUN_S);
-        S.simpanUji(h, 'ayun');
+        while true
+            ke(a, round(mean(lim)), D);
+            tunggu_diam(a, 'batang');
+            h = uji(a, sprintf('PUMP %.4f %d 15000 %d', d, amp, round(1e3*C.REKAM_AYUN_S)), 25 + C.REKAM_AYUN_S);
+            S.simpanUji(h, 'ayun');
+            if ~h.stop && any(strcmp(h.alasan, {'AMPLITUDO', 'WAKTU_HABIS', 'BATAS_PREDIKSI'})), break; end
+            konteks = sprintf('Ayunan %d derajat ulangan %d', ampDeg, i);
+            if intervensi(a, alasan_uji(h), konteks, 'ul') == 'l', break; end
+        end
         switch h.alasan
-            case 'AMPLITUDO'
             case 'WAKTU_HABIS'
                 fprintf(2, '  Amplitudo %d derajat tidak tercapai dalam 15 s.\n', ampDeg);
                 d = min(cap, d + 0.05);
                 fprintf('  Duty pompa dinaikkan ke %.3f untuk ulangan berikutnya.\n', d);
             case 'BATAS_PREDIKSI'
                 fprintf(2, '  Cart mencapai batas saat memompa; amplitudo mungkin lebih kecil dari target.\n');
-            otherwise
-                error('auto:Gagal', 'uji ayun berhenti: %s', h.alasan);
         end
     end
 end
@@ -587,10 +610,21 @@ end
 
 %% ======================= ALAT BANTU =======================
 function h = uji(a, perintah, batasS)
+% Satu uji motor. Kegagalan komunikasi tidak menghentikan sesi: dikembalikan sebagai h.alasan
+% (ESP32_RESET, TANPA_AKHIR, atau kode penolakan firmware) supaya pemanggil bisa memanggil intervensi.
 o = alat.panel_kalibrasi();
 g = mode_grafik();
 o.langsung = ~isempty(g) && g.live;   % false: grafik digambar sesudah uji agar heartbeat tidak telat
-h = a.uji(perintah, batasS, true, o);
+try
+    h = a.uji(perintah, batasS, true, o);
+catch e
+    if ~any(strcmp(e.identifier, {'alat:Ditolak', 'alat:TanpaJawaban'})), rethrow(e); end
+    try, a.kirim('STOP'); catch, end
+    if strcmp(e.identifier, 'alat:Ditolak'), kode = strtok(e.message, ','); else, kode = 'TANPA_JAWABAN'; end
+    fprintf(2, '  ESP32 tidak menjalankan "%s": %s\n', perintah, e.message);
+    h = struct('alasan', kode, 'n', 0, 'lewat', 0, 'data', zeros(0, 7), 'rusak', 0, 'stop', false);
+    return
+end
 if o.langsung && a.jedaHbMaks > g.batas
     mode_grafik(false, g.batas);
     fprintf(2, ['  Jeda heartbeat %.0f ms > %.0f ms: grafik live DIMATIKAN untuk sisa kalibrasi\n' ...
@@ -601,38 +635,166 @@ if strcmp(h.alasan, 'TANPA_AKHIR')
     boot = a.boot;
     try
         st = a.status();
-        reset = ~strcmp(st.boot, boot);
+        if ~strcmp(st.boot, boot), h.alasan = 'ESP32_RESET'; end
     catch
-        reset = true;
+        h.alasan = 'ESP32_RESET';
     end
-    if reset
-        error('auto:Gagal', ['ESP32 RESET saat motor menyala (%s). Cek catu daya motor (tegangan turun?), ' ...
-            'GND bersama ESP32-driver-catu daya, dan kabel USB/encoder dekat kabel motor (noise)'], perintah);
-    end
-    error('auto:Gagal', 'ESP32 berhenti mengirim data saat %s. Cek kabel USB.', perintah);
+    h.stop = false;
 end
+end
+
+function a2 = alasan_uji(h)
+% Nama kegagalan satu uji untuk panduan intervensi.
+if h.stop && any(strcmp(h.alasan, {'SAMPAI', 'BERGERAK', 'WAKTU_HABIS', 'AMPLITUDO', 'SELESAI', 'STOP_PENGGUNA'}))
+    a2 = 'STOP_PENGGUNA';
+elseif h.lewat
+    a2 = 'BATAS_TERLEWATI';
+else
+    a2 = h.alasan;
+end
+end
+
+function p = intervensi(a, alasan, konteks, pilihan)
+% Uji gagal: motor dihentikan, panduan dicetak, lalu operator memilih langkah berikutnya.
+% Sesi TIDAK dihentikan otomatis (keputusan tim 9 Des 2026).
+% pilihan: 'u' = ulangi, 'l' = lewati uji ini; teks lain = sel {huruf, keterangan; ...}.
+% 'b' = berhenti (sesi selesai, data tetap tersimpan) selalu tersedia.
+try, a.kirim('STOP'); catch, end
+if ischar(pilihan)
+    daftar = {'u', 'ulangi'; 'l', 'lewati uji ini (datanya tidak dipakai identifikasi)'};
+    pilihan = daftar(ismember(daftar(:, 1), num2cell(pilihan)), :);
+end
+pilihan(end+1, :) = {'b', 'berhenti: sesi selesai, data yang sudah direkam tetap tersimpan'};
+fprintf(2, '\n  >>> PERLU INTERVENSI - %s: %s\n', konteks, alasan);
+try
+    [cx, ~] = a.posisi();
+    [~, C] = sesi_aktif();
+    if ~isempty(C)
+        kpmm = 4*C.SPEK_CART_PPR/(C.SPEK_PULLEY_GIGI*C.SPEK_PITCH_MM);
+        fprintf(2, '      Posisi cart: %d count = %.1f mm dari ujung A.\n', cx, cx/kpmm);
+    end
+catch
+end
+langkah = panduan(alasan);
+disp('      Motor sudah dihentikan. Yang perlu dicek/dilakukan:');
+for i = 1:numel(langkah), fprintf('       %d. %s\n', i, langkah{i}); end
+for i = 1:size(pilihan, 1), fprintf('      [%s] %s\n', pilihan{i, 1}, pilihan{i, 2}); end
+while true
+    r = lower(strtrim(alat.tunggu(sprintf('Pilih (%s): ', strjoin(pilihan(:, 1)', '/')))));
+    if any(strcmp(r, pilihan(:, 1))), break; end
+end
+p = r;
+if p == 'b'
+    error('auto:Gagal', '%s: %s (dihentikan operator)', konteks, alasan);
+end
+% ESP32 bisa ter-reset saat kegagalan apa pun: titik nol dan batas harus dipasang lagi.
+boot = a.boot;
+try
+    st = a.status();
+    reset = ~strcmp(st.boot, boot) || strcmp(alasan, 'ESP32_RESET');
+catch
+    reset = true;
+end
+if reset, pulihkan_reset(a); end
+end
+
+function L = panduan(alasan)
+% Langkah untuk operator per jenis kegagalan.
+listrik = 'Daya motor menyala? Jumper ENA terpasang? Kabel motor ke driver kencang?';
+switch alasan
+    case {'TIDAK_BERGERAK', 'ARAH_BELUM_TERBUKTI'}
+        L = {listrik, ...
+            'Cart terjepit atau rel sangat berat di posisi ini? Dorong cart dengan tangan (daya motor MATI).', ...
+            'CAP sudah 1: jika tetap tidak bergerak, masalahnya listrik/mekanik, bukan program.'};
+    case {'ARAH_SALAH', 'ARAH_TIDAK_KONSISTEN'}
+        L = {'Encoder cart: kabel A/B kencang, pull-up 3,3 V terpasang, encoder tidak slip di porosnya.', ...
+            'Belt pulley encoder tidak lepas/slip (cart bergerak tetapi count tidak berubah wajar).', ...
+            'Kabel IN1/IN2 driver kencang. Ulangi: kedua arah diuji lagi dan tanda motor boleh dibalik lagi.'};
+    case {'MACET', 'MACET_AWAL'}
+        L = {'Cart tertahan titik berat di posisi ini (gesekan lebih besar dari duty uji).', ...
+            'Daya motor MATI, dorong cart bolak-balik beberapa kali di daerah ini; bersihkan rel dan roda.', ...
+            'Cek belt: terlalu tegang atau kendur, gigi pulley meloncat.', ...
+            'Jika terjepit di ujung: MATIKAN daya, lepaskan dengan tangan.', ...
+            'Saat uji step/ayun di duty rendah: duty itu memang di bawah u_b titik berat; pilih lewati.'};
+    case {'BATAS_TERLEWATI', 'DI_LUAR_BATAS', 'TUJUAN_DI_LUAR_BATAS', 'HARUS_DI_TENGAH'}
+        L = {'Cart di luar daerah aman atau tidak di tengah. Daya motor MATI, dorong cart ke tengah daerah aman.', ...
+            'Jika sering melewati batas: TSTOP terlalu kecil (C.TSTOP_MS) atau duty uji terlalu besar.'};
+    case {'HEARTBEAT_PUTUS', 'TANPA_HEARTBEAT'}
+        L = {'MATLAB terlambat mengirim heartbeat. Tutup program lain, jangan klik/geser jendela saat uji.', ...
+            'Jika berulang: C.GRAFIK_LANGSUNG = false. Kabel USB kencang, jangan lewat hub.'};
+    case 'LOOP_TERLAMBAT'
+        L = {'Loop ESP32 terlambat: biasanya noise encoder (interrupt berlebihan).', ...
+            'Cek ground bersama ESP32-driver-catu daya, kabel encoder jauh dari kabel motor.'};
+    case 'ESP32_RESET'
+        L = {'Catu daya motor turun saat motor menyala, GND bersama ESP32-driver-catu daya, kabel USB/encoder dekat kabel motor.', ...
+            'Jika pilih ulangi: titik nol cart dan sudut dipasang lagi (dorong cart ke ujung A, batang diam).'};
+    case {'TANPA_AKHIR', 'TANPA_JAWABAN'}
+        L = {'ESP32 berhenti menjawab. Cek kabel USB dan port COM (jangan dicabut).', ...
+            'Jika lampu ESP32 mati/berkedip: catu daya. Ulangi setelah dicek.'};
+    case 'STOP_PENGGUNA'
+        L = {'Uji dihentikan dengan tombol STOP/SPASI. Pastikan sebabnya sudah aman sebelum mengulang.'};
+    case 'BATANG_TIDAK_BEREAKSI'
+        L = {'Encoder sudut: kabel kencang, pull-up terpasang, batang terkunci kencang di poros encoder.', ...
+            'Batang bebas berayun (tidak terganjal kabel).'};
+    case 'TANDA_TIDAK_KONSISTEN'
+        L = {'Batang longgar di poros, atau masih berayun sebelum uji. Tahan sebentar lalu lepas sampai diam.', ...
+            'Encoder sudut: kabel kencang, tidak ada transisi ilegal.'};
+    case 'TIDAK_DIAM'
+        L = {'Batang/cart terus bergetar: tahan batang sebentar lalu lepas pelan.', ...
+            'Jika count terus berubah padahal diam: noise encoder (ground, pull-up, kabel).'};
+    otherwise
+        L = {sprintf('Alasan "%s" tidak dikenal: lihat README bagian "Jika uji gagal".', alasan), listrik};
+end
+end
+
+function pulihkan_reset(a)
+% Pasang lagi titik nol, tanda, CAP, TSTOP, dan batas setelah ESP32 ter-reset.
+[S, C] = sesi_aktif();
+k = S.konfig;
+fprintf(2, '  ESP32 ter-reset: titik nol, batas, dan tanda hilang. Dipasang lagi sekarang.\n');
+alat.tunggu('MATIKAN daya motor. Dorong cart ke UJUNG A sampai mentok, lalu Enter...');
+a.tanya('REFX');
+a.tanya('SIGN X 1');
+if isfield(k, 'sm'), a.tanya(sprintf('SIGN M %d', k.sm)); end
+if isfield(k, 'st'), a.tanya(sprintf('SIGN T %d', k.st)); end
+a.tanya(sprintf('CAP %.4f', C.CAP));
+a.tanya(sprintf('TSTOP %d', C.TSTOP_MS));
+if isfield(k, 'lim'), a.tanya(sprintf('LIM %d %d', k.lim(1), k.lim(2))); end
+alat.tunggu('Geser cart ke tengah daerah aman, biarkan batang menggantung, Enter...');
+tunggu_diam(a, 'batang menggantung', 3);
+a.tanya('ZEROT');
+a.status();                 % catat ID boot baru
+while ~alat.siap_motor(a), disp('  Ketik NYALA jika sudah siap (atau Ctrl+C).'); end
+end
+
+function [S, C] = sesi_aktif(S, C)
+% Sesi dan konstanta yang sedang dipakai (untuk intervensi dan pemulihan reset).
+persistent s c
+if nargin == 2, s = S; c = C; end
+S = s; C = c;
 end
 
 function ke(a, tujuan, D)
 % Pindah ke posisi tujuan dengan duty arah gerak itu (D = [arah +, arah -]).
-[cx, ~] = a.posisi();
-if abs(cx - tujuan) < 15, return; end
-d = D((tujuan < cx) + 1);
-cap = a.status().cap;
-% Titik berat (gesekan lebih besar dari u_b di tengah): jika MACET, coba lagi dengan duty
-% +0,1 sampai CAP (9 Des 2026: pindah ke 398 count macet pada duty 0,561).
+konteks = sprintf('Pindah ke %d count', tujuan);
 while true
-    h = uji(a, sprintf('KE %d %.4f 15000', tujuan, d), 30);
-    if h.stop || ~strcmp(h.alasan, 'MACET') || d >= cap - 1e-6, break; end
-    d = min(d + 0.10, cap);
-    fprintf('  Macet di titik berat; coba lagi dengan duty %.3f.\n', d);
-    pause(0.3);
-end
-if h.stop || ~any(strcmp(h.alasan, {'SAMPAI', 'BATAS_PREDIKSI'}))
-    if strcmp(h.alasan, 'MACET')
-        fprintf(2, '  Cart tidak bisa bergerak. Jika terjepit di ujung: MATIKAN daya, lepaskan dengan tangan.\n');
+    [cx, ~] = a.posisi();
+    if abs(cx - tujuan) < 15, return; end
+    d = D((tujuan < cx) + 1);
+    cap = a.status().cap;
+    % Titik berat (gesekan lebih besar dari u_b di tengah): jika MACET, coba lagi dengan duty
+    % +0,1 sampai CAP (9 Des 2026: pindah ke 398 count macet pada duty 0,561).
+    while true
+        h = uji(a, sprintf('KE %d %.4f 15000', tujuan, d), 30);
+        if h.stop || ~strcmp(h.alasan, 'MACET') || d >= cap - 1e-6, break; end
+        d = min(d + 0.10, cap);
+        fprintf('  Macet di titik berat; coba lagi dengan duty %.3f.\n', d);
+        pause(0.3);
     end
-    error('auto:Gagal', 'pindah ke %d count berhenti: %s', tujuan, h.alasan);
+    if ~h.stop && any(strcmp(h.alasan, {'SAMPAI', 'BATAS_PREDIKSI'})), return; end
+    p = intervensi(a, alasan_uji(h), konteks, {'u', 'ulangi perpindahan'; ...
+        'l', sprintf('lanjut: cart sudah kudorong tangan ke dekat %d count', tujuan)});
+    if p == 'l', return; end
 end
 end
 
@@ -652,7 +814,10 @@ while true
         fprintf('  menunggu %s diam...\n', apa); ditulis = true;
     end
     if toc(t0) > 180
-        error('auto:Gagal', '%s tidak diam setelah 3 menit (cek getaran atau encoder)', apa);
+        p = intervensi(a, 'TIDAK_DIAM', sprintf('Menunggu %s diam (3 menit)', apa), ...
+            {'u', 'tunggu lagi'; 'l', 'lanjut walau belum diam'});
+        if p == 'l', return; end
+        t0 = tic; riwayat = []; ditulis = false;
     end
     pause(0.1);
 end

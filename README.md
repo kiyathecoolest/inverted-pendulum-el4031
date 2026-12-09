@@ -127,6 +127,16 @@ Nilai disebut dengan **namanya**, bukan nomor baris, karena nomor baris berubah 
 
 > **Pengaman, jangan dilonggarkan supaya uji "lolos":** `HEARTBEAT_MS`, `TELAT_US`, `MACET_MS`, `MACET_COUNT`, `C.TSTOP_MS`, `JATUH_RAD`, `ENERGI_MAKS`, `ILEGAL_MAKS`. Semuanya menghentikan motor saat ada yang salah. Jika salah satunya sering muncul, cari penyebabnya (mekanik, kabel, laptop) dan diskusikan dengan tim sebelum mengubahnya. Setelah mengubah firmware, upload ulang. Jika **perintah** serial firmware kalibrasi diubah, naikkan `VERSI` (ino) dan `VERSI_FIRMWARE` (`auto_kalibrasi.m`) bersama-sama.
 
+**Jika uji gagal: sesi tidak berhenti sendiri (sejak 9 Des 2026).** Motor dihentikan, lalu program mencetak `>>> PERLU INTERVENSI`, posisi cart (count dan mm dari ujung A), dan daftar yang perlu dicek untuk penyebab itu. Lalu kamu memilih:
+
+| Pilihan | Artinya |
+|---|---|
+| `u` ulangi | Perbaiki dulu (dorong cart, kencangkan kabel, dan sebagainya), lalu uji yang sama diulang |
+| `l` lewati | Uji itu dilewati; datanya tetap tersimpan tetapi tidak dipakai identifikasi. Saat **pindah posisi** gagal, `l` berarti cart sudah kamu dorong dengan tangan ke dekat tujuan |
+| `b` berhenti | Sesi selesai. Data yang sudah direkam tetap tersimpan; ulangi di sesi baru |
+
+Uji arah motor, deadzone di tengah, dan tanda θ tidak bisa dilewati (hasilnya dibutuhkan langkah berikutnya), jadi pilihannya hanya `u` atau `b`. Jika ESP32 ter-reset, `u` memasang lagi titik nol dan batas: matikan daya motor, dorong cart ke ujung A, Enter; geser ke tengah, biarkan batang diam, Enter; lalu ketik NYALA. Batas aman tetap sama karena dihitung dari ujung A. Yang masih berhenti langsung: Ctrl+C, dan kesalahan pengaturan sebelum uji (misalnya firmware beda versi atau duty step terlalu rapat).
+
 ### Kalibrasi (`auto_kalibrasi`)
 
 | Pesan / alasan | Penyebab yang mungkin | Yang bisa diubah | Catatan |
@@ -134,6 +144,7 @@ Nilai disebut dengan **namanya**, bukan nomor baris, karena nomor baris berubah 
 | `Firmware kalibrasi di ESP32 ... butuh versi N` | Firmware lama di ESP32 | Tidak ada; upload ulang `kalibrasi.ino` dari repo yang sudah di-pull | — |
 | `Cart tidak bergerak sampai CAP maksimum 1.00` (uji arah atau deadzone) | Daya motor mati, jumper ENA, kabel, atau cart benar-benar terjepit | Tidak di kode: cek kelistrikan dan mekanik | Sejak 9 Des `C.CAP` dan `C.CAP_MAKS` = 1 (keputusan tim), jadi tidak ada lagi pertanyaan "Naikkan CAP". Untuk membatasi lagi, kecilkan keduanya |
 | `pindah ke ... count berhenti: MACET` | Titik berat: gesekan di situ lebih besar dari $u_b$ di tengah | Otomatis: perpindahan dicoba ulang dengan duty +0,1 sampai CAP. Jika tetap macet di duty 1: X lebih kecil, atau `C.DZ_JARAK_BATAS` lebih besar | 9 Des: pindah ke 398 count (17 mm dari ujung A) macet di duty 0,561 |
+| `Step duty ... : MACET` (uji step) | Duty step di bawah $u_b$ titik berat yang dilewati cart | Pilih `l` (lewati) untuk duty rendah; atau perbaiki rel di posisi itu; `C.LEVEL_STEP` | 9 Des (alat 2): step duty 0,547 macet di 1225 count (51 mm); deadzone di 1562 count butuh $u_b$+ 0,90 |
 | `Motor terbalik di kedua arah` | Kabel motor terbalik | Otomatis: tanda motor dibalik lalu diuji ulang. Manual: `a.tanya('SIGN M 1')` di awal `auto_kalibrasi.m` menjadi `SIGN M -1`, atau tukar kabel motor | Sebelum 9 Des, uji ulang setelah dibalik tidak jalan jika CAP sudah dinaikkan dua kali (bug, sudah diperbaiki) |
 | `GAGAL: kedua arah tidak konsisten` / `arah masih salah setelah tanda motor dibalik` | Driver, IN1/IN2, atau encoder cart | Tidak di kode. Cek wiring; pin ada di `IN1`, `IN2`, `ENA`, `ENCB1`, `ENCB2` (ino) | Jika pin diubah, ubah juga di `kendali.ino` |
 | `Duty gerak ... butuh CAP lebih tinggi` / `CAP ... terlalu dekat dengan u_b` | Duty pindah posisi = $u_b$ + `C.TAMBAH_DUTY` melebihi CAP | `C.CAP_MAKS`, `C.TAMBAH_DUTY` | Duty gerak harus ≥ $u_b$ + 0,03, kalau tidak cart tersendat |

@@ -49,7 +49,7 @@ Konsekuensinya, $c$ tidak lagi bisa dipakai untuk memeriksa skala (dia sudah dip
 
 **Mengapa sampai duty 1 dan amplitudo besar** (pelajaran dari protokol kit lain, rev3 dan amandemen rev3.0, 4 Des 2026): model yang hanya diidentifikasi pada duty kecil dan ayunan kecil bisa cocok dengan datanya, tetapi gagal memprediksi swing-up yang memakai duty sampai 1 dan ayunan besar. Simulasi juga membatasi duty kontroler pada duty tertinggi yang teruji. Dengan dua tingkat duty saja, $K$, $u_c$, dan $\tau$ mudah saling menukar; `identifikasi` sekarang mencetak korelasinya dan memperingatkan jika |korelasi| > 0,95.
 
-**Jika berhenti di tengah:** pesan merah menjelaskan penyebabnya. Data yang sudah direkam tetap tersimpan. Perbaiki penyebabnya, lalu ulangi di **sesi baru**. Untuk mengulang satu uji saja, menu lama di bawah (`lab_kalibrasi`) tetap bisa dipakai.
+**Jika uji gagal:** sesi tidak berhenti sendiri. Program menghentikan motor, mencetak `>>> PERLU INTERVENSI` dengan posisi cart dan daftar yang perlu dicek, lalu menanyakan `u` (ulangi setelah diperbaiki), `l` (lewati uji itu; saat pindah posisi: cart sudah didorong tangan) atau `b` (berhenti; ulangi di **sesi baru**). Setelah ESP32 reset, `u` memasang lagi titik nol dan batas (cart ke ujung A, lalu ke tengah). Rincian di README bagian "Jika uji gagal". Untuk mengulang satu uji saja, menu lama di bawah (`lab_kalibrasi`) tetap bisa dipakai.
 
 Bagian 1–7 di bawah adalah prosedur manual, sebagai cadangan dan sebagai penjelasan rumus.
 
