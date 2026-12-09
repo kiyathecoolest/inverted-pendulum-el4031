@@ -38,6 +38,8 @@ C.REL_SETENGAH_CM = [];  % setengah lebar daerah aman (cm) dari posisi tengah. [
 C.MARGIN = 0.05;         % (REL_MANUAL = false) batas aman = 5% panjang rel ke dalam dari tiap ujung (titik macet di pembatas)
 C.BERAT_PERSEN = 0;      % 0 = CARI hanya berhenti saat cart diam (kecepatan 0). 10-90 = juga saat melambat
 C.TAMBAH_DUTY = 0.10;    % duty KE (pindah posisi) per arah = u_b arah itu + nilai ini (dekat u_b cart tersendat)
+C.KE_DUTY_MAKS = 1.0;    % duty tertinggi saat KE yang macet dicoba ulang (turunkan jika belt/pulley encoder slip)
+C.CEK_NOL_TOL = 24;      % count (1 mm): selisih titik nol yang masih dianggap benar saat cek di ujung A
 C.DUTY_REL = 1.0;        % duty pencarian ujung rel: penuh, karena ujung rel punya pembatas hardware
 C.MAKS_LANGKAH_REL = 3;  % ulangan CARI (masing-masing maks 20 s) jika cart belum macet
 C.N_DZ = 3;              % ulangan deadzone per arah
@@ -96,6 +98,7 @@ a.tanya('SIGN M 1');
 a.tanya(sprintf('CAP %.4f', C.CAP));
 a.tanya(sprintf('TSTOP %d', C.TSTOP_MS));
 
+sesi_aktif(S, C);         % dipakai pantau, intervensi, dan pemulihan setelah ESP32 reset
 disp(newline + "================ BAGIAN 1: DAYA MOTOR MATI ================");
 ukur_fisik(S);
 if C.CEK_SUDUT_TANGAN
@@ -110,7 +113,6 @@ else
 end
 
 disp(newline + "================ BAGIAN 2: OTOMATIS, DAYA MOTOR MENYALA ================");
-sesi_aktif(S, C);         % dipakai intervensi dan pemulihan setelah ESP32 reset
 siapkan_grafik(a, C);
 disp('Cart harus di sekitar tengah rel dan batang menggantung diam.');
 if ~alat.siap_motor(a), disp('Dibatalkan.'); return; end
@@ -195,9 +197,9 @@ disp('  Acuan = posisi menggantung diam. Gravitasi selalu mengembalikan batang k
 disp('  Tahan cart dengan tangan selama langkah ini.');
 while true
     c0 = tunggu_diam(a, 'batang menggantung', 3);
-    alat.tunggu('Putar batang SATU putaran penuh (arah bebas), LEPASKAN, biarkan diam sendiri, lalu Enter...');
+    pantau(a, 'Putar batang SATU putaran penuh (arah bebas), LEPASKAN, biarkan diam sendiri, lalu Enter...');
     c1 = tunggu_diam(a, 'batang menggantung', 3);
-    alat.tunggu('Putar batang SATU putaran BALIK ke arah sebaliknya, lepaskan, biarkan diam, lalu Enter...');
+    pantau(a, 'Putar batang SATU putaran BALIK ke arah sebaliknya, lepaskan, biarkan diam, lalu Enter...');
     c2 = tunggu_diam(a, 'batang menggantung', 3);
     k1 = abs(c1 - c0); k2 = abs(c1 - c2);
     S.titik('putaran', {'ct_awal', 'ct_putar', 'ct_balik'}, {c0, c1, c2});
@@ -230,16 +232,16 @@ end
 
 function nol_cart(a)
 disp(newline + "[c] TITIK NOL CART - sama seperti di lab_kendali");
-alat.tunggu('Dorong cart pelan ke ujung A sampai mentok, lalu Enter (posisi ini = 0)...');
+pantau(a, 'Dorong cart pelan ke ujung A sampai mentok, lalu Enter (posisi ini = 0)...');
 a.tanya('REFX');
 while true
-    alat.tunggu('Geser cart ke sekitar TENGAH rel, lepaskan, lalu Enter...');
+    pantau(a, 'Geser cart ke sekitar TENGAH rel, lepaskan, lalu Enter...');
     cx = a.posisi();
     fprintf('  posisi %d count\n', cx);
     if cx > 100, break; end
     fprintf(2, ['  Count hampir tidak berubah atau negatif. Arah B adalah arah count bertambah:\n' ...
         '  jika cart sudah di tengah, ujung yang dipakai sebagai A salah (tukar label A/B), ulangi REFX.\n']);
-    alat.tunggu('Dorong cart ke ujung SEBERANGNYA sampai mentok (ujung A yang benar), lalu Enter...');
+    pantau(a, 'Dorong cart ke ujung SEBERANGNYA sampai mentok (ujung A yang benar), lalu Enter...');
     a.tanya('REFX');
 end
 a.tanya('LIMS');             % batas sementara: 0..jauh. Ujung B dicari otomatis.
@@ -267,9 +269,9 @@ else
 end
 setengah = round(X*10*kpmm);         % count
 while true
-    alat.tunggu('Dorong cart pelan ke ujung A sampai mentok, lalu Enter (posisi ini = 0)...');
+    pantau(a, 'Dorong cart pelan ke ujung A sampai mentok, lalu Enter (posisi ini = 0)...');
     a.tanya('REFX');
-    alat.tunggu('Geser cart ke posisi TENGAH yang diinginkan, lepaskan, lalu Enter...');
+    pantau(a, 'Geser cart ke posisi TENGAH yang diinginkan, lepaskan, lalu Enter...');
     c0 = a.posisi();
     fprintf('  tengah %d count (%.1f mm dari ujung A)\n', c0, c0/kpmm);
     if c0 <= 0
@@ -664,6 +666,7 @@ if ischar(pilihan)
     daftar = {'u', 'ulangi'; 'l', 'lewati uji ini (datanya tidak dipakai identifikasi)'};
     pilihan = daftar(ismember(daftar(:, 1), num2cell(pilihan)), :);
 end
+pilihan(end+1, :) = {'a', 'cek titik nol: dorong cart ke ujung A, count dibandingkan dengan 0 (lalu pilih lagi)'};
 pilihan(end+1, :) = {'b', 'berhenti: sesi selesai, data yang sudah direkam tetap tersimpan'};
 fprintf(2, '\n  >>> PERLU INTERVENSI - %s: %s\n', konteks, alasan);
 try
@@ -681,7 +684,9 @@ for i = 1:numel(langkah), fprintf('       %d. %s\n', i, langkah{i}); end
 for i = 1:size(pilihan, 1), fprintf('      [%s] %s\n', pilihan{i, 1}, pilihan{i, 2}); end
 while true
     r = lower(strtrim(alat.tunggu(sprintf('Pilih (%s): ', strjoin(pilihan(:, 1)', '/')))));
-    if any(strcmp(r, pilihan(:, 1))), break; end
+    if ~any(strcmp(r, pilihan(:, 1))), continue; end
+    if r ~= 'a', break; end
+    cek_ujung_a(a);
 end
 p = r;
 if p == 'b'
@@ -752,7 +757,7 @@ function pulihkan_reset(a)
 [S, C] = sesi_aktif();
 k = S.konfig;
 fprintf(2, '  ESP32 ter-reset: titik nol, batas, dan tanda hilang. Dipasang lagi sekarang.\n');
-alat.tunggu('MATIKAN daya motor. Dorong cart ke UJUNG A sampai mentok, lalu Enter...');
+pantau(a, 'MATIKAN daya motor. Dorong cart ke UJUNG A sampai mentok, lalu Enter...');
 a.tanya('REFX');
 a.tanya('SIGN X 1');
 if isfield(k, 'sm'), a.tanya(sprintf('SIGN M %d', k.sm)); end
@@ -760,11 +765,88 @@ if isfield(k, 'st'), a.tanya(sprintf('SIGN T %d', k.st)); end
 a.tanya(sprintf('CAP %.4f', C.CAP));
 a.tanya(sprintf('TSTOP %d', C.TSTOP_MS));
 if isfield(k, 'lim'), a.tanya(sprintf('LIM %d %d', k.lim(1), k.lim(2))); end
-alat.tunggu('Geser cart ke tengah daerah aman, biarkan batang menggantung, Enter...');
+pantau(a, 'Geser cart ke tengah daerah aman, biarkan batang menggantung, Enter...');
 tunggu_diam(a, 'batang menggantung', 3);
 a.tanya('ZEROT');
 a.status();                 % catat ID boot baru
 while ~alat.siap_motor(a), disp('  Ketik NYALA jika sudah siap (atau Ctrl+C).'); end
+end
+
+function cek_ujung_a(a)
+% Cek count yang hilang: ujung A secara fisik = 0 count. Dicatat di titik_cek_nol.csv.
+[S, C] = sesi_aktif();
+kpmm = 4*C.SPEK_CART_PPR/(C.SPEK_PULLEY_GIGI*C.SPEK_PITCH_MM);
+[cx0, ~] = a.posisi();
+pantau(a, 'MATIKAN daya motor. Dorong cart ke UJUNG A sampai mentok, lalu Enter...');
+[cx, ~] = a.posisi();
+fprintf('  Count di ujung A: %d (seharusnya 0), selisih %.1f mm. Sebelum didorong: %d count.\n', ...
+    cx, cx/kpmm, cx0);
+reset = false;
+if abs(cx) <= C.CEK_NOL_TOL
+    disp('  Titik nol masih benar: count cart tidak hilang.');
+else
+    fprintf(2, ['  Count cart BERGESER %d count (%.1f mm). Penyebab yang mungkin: belt/pulley encoder slip\n' ...
+        '  atau meloncat gigi, baut pulley/encoder longgar di poros, atau noise encoder (lihat transisi ilegal).\n' ...
+        '  Jika slip saat perpindahan cepat: turunkan C.KE_DUTY_MAKS. Perbaiki mekaniknya sebelum lanjut.\n'], ...
+        cx, cx/kpmm);
+    reset = alat.ya('  Setel ulang titik nol di sini (ujung A = 0) dan pasang lagi batas aman');
+    if reset
+        a.tanya('REFX');
+        a.tanya(sprintf('LIM %d %d', S.konfig.lim(1), S.konfig.lim(2)));
+        disp('  Titik nol dan batas aman dipasang lagi.');
+    end
+end
+S.titik('cek_nol', {'cx_ujung_A', 'cx_sebelum', 'disetel_ulang'}, {cx, cx0, double(reset)});
+pantau(a, 'Geser cart ke tengah daerah aman dan NYALAKAN lagi daya motor, lalu Enter...');
+end
+
+function pantau(a, teks)
+% Pengganti "tekan Enter" untuk langkah tangan: jendela real-time cx (count dan mm), sudut batang
+% (count dan derajat), transisi ilegal, dan letak terhadap batas aman. Lanjut: Enter/Spasi di
+% jendela itu atau tombol LANJUT. Tanpa tampilan (mis. -batch) kembali ke Enter di Command Window.
+fprintf('  %s\n', teks);
+if ~usejava('desktop') || ~feature('ShowFigureWindows')
+    alat.tunggu('(Enter) ');
+    return
+end
+[S, C] = sesi_aktif();
+kpmm = 4*C.SPEK_CART_PPR/(C.SPEK_PULLEY_GIGI*C.SPEK_PITCH_MM);
+kpr = 4*C.SPEK_PENDULUM_PPR;
+if ~isempty(S) && isfield(S.konfig, 'lim'), lim = S.konfig.lim; else, lim = []; end
+disp('  (jendela PANTAU: lihat angkanya di sana, lalu Enter/Spasi di jendela itu atau klik LANJUT)');
+f = figure('Name', 'PANTAU posisi - motor mati', 'NumberTitle', 'off', 'MenuBar', 'none', ...
+    'ToolBar', 'none', 'Color', 'w', 'Position', [200 200 640 330]);
+setappdata(f, 'lanjut', false);
+lanjut = @(~, ~) setappdata(f, 'lanjut', true);
+f.KeyPressFcn = @(~, e) setappdata(f, 'lanjut', any(strcmp(e.Key, {'return', 'space'})));
+f.CloseRequestFcn = @(~, ~) delete(f);
+uicontrol(f, 'Style', 'text', 'Units', 'normalized', 'Position', [0.03 0.80 0.94 0.17], ...
+    'String', teks, 'FontSize', 11, 'BackgroundColor', 'w', 'HorizontalAlignment', 'left');
+isi = uicontrol(f, 'Style', 'text', 'Units', 'normalized', 'Position', [0.03 0.17 0.94 0.62], ...
+    'FontName', 'Consolas', 'FontSize', 15, 'BackgroundColor', 'w', 'HorizontalAlignment', 'left');
+uicontrol(f, 'Style', 'pushbutton', 'Units', 'normalized', 'Position', [0.70 0.03 0.27 0.12], ...
+    'String', 'LANJUT (Enter)', 'FontSize', 11, 'Callback', lanjut);
+figure(f);
+while isvalid(f) && ~getappdata(f, 'lanjut')
+    try
+        p = a.tanya('GET', 'P');
+        cx = str2double(p{2}); ct = str2double(p{3});
+        sdt = mod(ct/kpr*360 + 180, 360) - 180;     % -180..180, 0 = menggantung, +/-180 = tegak
+        baris = {sprintf('Cart   cx = %6d count = %7.1f mm', cx, cx/kpmm), ...
+                 sprintf('Batang ct = %6d count = %7.1f derajat', ct, sdt), ...
+                 sprintf('Transisi ilegal: cart %s, batang %s', p{4}, p{5})};
+        if ~isempty(lim)
+            if cx > lim(1) && cx < lim(2), letak = 'di DALAM'; else, letak = 'di LUAR'; end
+            baris{end+1} = sprintf('Batas aman %d..%d count: %s', lim(1), lim(2), letak); %#ok<AGROW>
+        end
+        isi.String = baris;
+    catch e
+        isi.String = {'Tidak bisa membaca ESP32:', e.message};
+    end
+    drawnow;
+    pause(0.1);
+end
+if isvalid(f), delete(f); end
 end
 
 function [S, C] = sesi_aktif(S, C)
@@ -781,11 +863,16 @@ while true
     [cx, ~] = a.posisi();
     if abs(cx - tujuan) < 15, return; end
     d = D((tujuan < cx) + 1);
+    [S, C] = sesi_aktif();
     cap = a.status().cap;
+    if ~isempty(C), cap = min(cap, max(C.KE_DUTY_MAKS, d)); end
     % Titik berat (gesekan lebih besar dari u_b di tengah): jika MACET, coba lagi dengan duty
     % +0,1 sampai CAP (9 Des 2026: pindah ke 398 count macet pada duty 0,561).
     while true
         h = uji(a, sprintf('KE %d %.4f 15000', tujuan, d), 30);
+        % Perpindahan ikut direkam (tipe 'pindah', diabaikan identifikasi): 9 Des count cart
+        % bergeser ribuan count saat KE yang tidak tersimpan, sehingga penyebabnya tidak terlihat.
+        if ~isempty(S), S.simpanUji(h, 'pindah', sign(tujuan - cx), d); end
         if h.stop || ~strcmp(h.alasan, 'MACET') || d >= cap - 1e-6, break; end
         d = min(d + 0.10, cap);
         fprintf('  Macet di titik berat; coba lagi dengan duty %.3f.\n', d);
