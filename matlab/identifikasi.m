@@ -371,6 +371,15 @@ for i = 1:height(T)
     if bebas
         g = L.fase == 2;
         L = struct('t', L.t(g), 'fase', L.fase(g), 'cx', L.cx(g), 'ct', L.ct(g), 'duty', L.duty(g));
+        % Awal fase 2 cart masih mengerem dari kecepatan pompa (9 Des: ~30-60 count dalam 0,5 s).
+        % Ayunan bebas dihitung mulai saat cx terakhir berubah di awal rekaman.
+        j = find(L.cx ~= L.cx(end), 1, 'last');
+        if ~isempty(j) && j < numel(L.t) && L.t(j) - L.t(1) < 2
+            fprintf('%s: %.2f s awal dibuang (cart masih mengerem, bergeser %d count)\n', ...
+                T.berkas{i}, L.t(j+1) - L.t(1), max(L.cx(1:j+1)) - min(L.cx(1:j+1)));
+            k = j+1:numel(L.t);
+            L = struct('t', L.t(k), 'fase', L.fase(k), 'cx', L.cx(k), 'ct', L.ct(k), 'duty', L.duty(k));
+        end
     end
     geser = max(L.cx) - min(L.cx);
     if geser > batasGeser
@@ -1015,6 +1024,17 @@ end
 o = detectImportOptions(f, 'Delimiter', ',');
 o = setvartype(o, {'berkas', 'uji', 'henti', 'alasan'}, 'char');
 T = readtable(f, o);
+% Ayunan PUMP yang baris akhirnya (E) tidak terbaca tetapi rekaman ayunan bebasnya utuh
+% (9 Des 2026, alat2_04: 20 s fase 2 lengkap, alasan TANPA_AKHIR) tetap dipakai.
+for i = find(strcmp(T.uji, 'ayun') & strcmp(T.alasan, 'TANPA_AKHIR') & T.valid ~= 1).'
+    L = muat_log(folder, T.berkas{i});
+    tb = L.t(L.fase == 2);
+    lompat = any(diff(readmatrix(fullfile(folder, T.berkas{i}), 'NumHeaderLines', 1, 'Range', 'A:A')) ~= 1);
+    if numel(tb) > 1 && tb(end) - tb(1) >= 5 && ~lompat
+        T.valid(i) = 1;
+        fprintf('%s: TANPA_AKHIR, tetapi ayunan bebas %.1f s utuh -> DIPAKAI\n', T.berkas{i}, tb(end) - tb(1));
+    end
+end
 fprintf('\nIndeks: %d uji, %d valid (yang tidak valid diabaikan)\n', height(T), nnz(T.valid == 1));
 T = T(T.valid == 1, :);
 end

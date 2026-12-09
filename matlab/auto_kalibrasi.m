@@ -595,6 +595,16 @@ for ampDeg = C.AMP_DEG
             h = uji(a, sprintf('PUMP %.4f %d 15000 %d', d, amp, round(1e3*C.REKAM_AYUN_S)), 25 + C.REKAM_AYUN_S);
             S.simpanUji(h, 'ayun');
             if ~h.stop && any(strcmp(h.alasan, {'AMPLITUDO', 'WAKTU_HABIS', 'BATAS_PREDIKSI'})), break; end
+            % 9 Des (alat2_04): baris akhir E tidak terbaca padahal ayunan bebas terekam utuh.
+            % identifikasi tetap memakai rekaman seperti ini, jadi tidak perlu intervensi.
+            if strcmp(h.alasan, 'TANPA_AKHIR') && ~isempty(h.data)
+                tb = h.data(h.data(:, 3) == 2, 2)*1e-6;
+                if numel(tb) > 1 && tb(end) - tb(1) >= 0.9*C.REKAM_AYUN_S
+                    fprintf(2, '  Baris akhir tidak terbaca, tetapi ayunan bebas %.1f s utuh: dipakai.\n', tb(end) - tb(1));
+                    h.alasan = 'AMPLITUDO';
+                    break
+                end
+            end
             konteks = sprintf('Ayunan %d derajat ulangan %d', ampDeg, i);
             if intervensi(a, alasan_uji(h), konteks, 'ul') == 'l', break; end
         end
