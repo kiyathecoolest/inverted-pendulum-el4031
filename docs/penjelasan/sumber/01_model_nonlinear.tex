@@ -1,0 +1,288 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=2.2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage{fancyhdr}
+
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcommand{\kode}[1]{\texttt{\small #1}}
+\setlist{itemsep=2pt,topsep=3pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\renewcommand{\arraystretch}{1.25}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\small EL4031 Sistem Kendali Multivariabel --- Tugas Besar}
+\rhead{\small Bagian 1: Model Nonlinear}
+\cfoot{\small \thepage}
+
+\title{\textbf{Bagian 1 --- Model Nonlinear Cart--Pendulum}\\[4pt]
+\large Dokumen 1 dari 8: penurunan model berdasarkan referensi}
+\author{Inverted Pendulum EL4031}
+\date{6 Desember 2026, diperbarui 9 Desember 2026}
+
+\begin{document}
+\maketitle
+\thispagestyle{fancy}
+
+Dokumen ini menurunkan model nonlinear yang dipakai di seluruh proyek, dari geometri sampai bentuk yang dijalankan simulator. Bagian 2 (linearisasi) berangkat dari persamaan~\eqref{eq:matriks}.
+
+Kode yang memakai model ini:
+\begin{itemize}
+\item \kode{matlab/+pendulum/fisik.m}: parameter fisik;
+\item \kode{matlab/+pendulum/simulasi.m}, fungsi \kode{langkah}: integrasi nonlinear.
+\end{itemize}
+
+%======================================================================
+\section{Referensi}
+
+\begin{tabularx}{\textwidth}{@{}l L P{4.6cm}@{}}
+\toprule
+No & Referensi & Yang diambil \\
+\midrule
+{[1]} & R.~Saco, ``Subspace identification of an inverted pendulum on a cart using state variables transformation,'' \emph{IFAC-PapersOnLine}, vol.~52, no.~11, pp.~244--249, 2019, doi:~10.1016/j.ifacol.2019.09.148. & Model nonlinear cart--pendulum dengan motor DC (sudut dari atas) \\
+{[2]} & Control Tutorials for MATLAB and Simulink (CTMS), ``Inverted Pendulum: System Modeling,'' University of Michigan, \url{https://ctms.engin.umich.edu/CTMS/}. & Persamaan Newton, input gaya; pemeriksa angka \\
+{[3]} & I.~Siradjuddin, B.~Setiawan, A.~Fahmi, Z.~Amalia, E.~Rohadi, ``State space control using LQR method for a cart-inverted pendulum linearised model,'' \emph{IJMME-IJENS}, vol.~17, no.~1, pp.~119--126, 2017. & Motor DC + belt $\rightarrow$ gaya cart ($k_u$, $b_{em}$) \\
+{[4]} & J.~H.~Christensen, R.~Christiansen, ``Swing up and stabilisation of an inverted pendulum on a cart using nonlinear methods,'' tesis magister, Aalborg University, 2017, \S4.3. & Gesekan Coulomb dihaluskan dengan $\tanh$ \\
+{[5]} & H.~Olsson, K.~J.~Åström, C.~Canudas de Wit, M.~Gäfvert, P.~Lischinsky, ``Friction models and friction compensation,'' \emph{Eur. J. Control}, vol.~4, no.~3, pp.~176--195, 1998. & Gesekan statik/kinetik dan kompensasinya \\
+{[6]} & \emph{Penurunan Model Inverted Pendulum Cart} (rev), dokumen derivasi kit lain. & Urutan penurunan Lagrange (Bagian~2--7 dokumen itu) \\
+{[7]} & \emph{Amandemen Protokol Pengukuran dan Percobaan Parameter Model Pendulum, rev3.0}, 4~Des~2026. & Suku redaman poros kuadratik $b_2\dot\theta|\dot\theta|$ (empiris) \\
+\bottomrule
+\end{tabularx}
+
+Angka parameter di [6] dan [7] milik kit lain dan \textbf{tidak dipakai}. Semua angka proyek ini berasal dari identifikasi alat sendiri (Bagian~3).
+
+%======================================================================
+\section{Sistem, koordinat, dan konvensi}
+
+Cart bermassa $M$ bergerak di rel horizontal dan ditarik motor DC lewat pulley dan belt. Batang bermassa $m$ berputar pada poros di cart; pusat massanya berjarak $l$ dari poros.
+
+\begin{tabularx}{\textwidth}{@{}l L@{}}
+\toprule
+Besaran & Definisi proyek \\
+\midrule
+$x$ & posisi cart; 0 di ujung A, positif ke B \\
+$\theta$ & sudut batang; \textbf{0 menggantung}, $\pm\pi$ tegak \\
+$\theta$ positif & ujung bawah batang yang menggantung bergeser ke $+x$ \\
+$u$ & duty PWM, $-1\le u\le 1$; positif mendorong cart ke $+x$ \\
+$\phi$ & $\phi=\operatorname{wrap}(\theta-\pi)$, deviasi dari tegak (dipakai di Bagian~2) \\
+\bottomrule
+\end{tabularx}
+
+Konvensi ini sama dengan [6]. Saco [1] mengukur sudut dari atas ($\theta_{[1]}=\pi-\theta$), sehingga tanda suku kopling dan gravitasi di [1] terbalik, tetapi bentuk persamaannya sama.
+
+\begin{tabularx}{\textwidth}{@{}l L l@{}}
+\toprule
+Simbol & Arti & Satuan \\
+\midrule
+$M$ & massa cart dan bagian yang ikut translasi & kg \\
+$m$ & massa batang (termasuk baut/poros yang ikut berputar) & kg \\
+$l$ & jarak poros ke pusat massa batang & m \\
+$I$ & inersia batang terhadap pusat massanya & kg\,m$^2$ \\
+$J_p=I+ml^2$ & inersia batang terhadap poros & kg\,m$^2$ \\
+$J_m$ & inersia rotor motor dan pulley & kg\,m$^2$ \\
+$r$ & jari-jari efektif pulley & m \\
+$g$ & percepatan gravitasi, $9{,}81$ & m/s$^2$ \\
+\bottomrule
+\end{tabularx}
+
+%======================================================================
+\section{Kinematika}
+
+Posisi pusat massa batang (sumbu $y$ ke atas):
+\begin{equation}
+x_p = x + l\sin\theta,\qquad y_p=-l\cos\theta \label{eq:posisi}
+\end{equation}
+Turunannya terhadap waktu dan kuadrat kecepatannya:
+\begin{align}
+\dot x_p&=\dot x+l\cos\theta\,\dot\theta,\qquad \dot y_p=l\sin\theta\,\dot\theta \label{eq:kecepatan}\\
+v_p^2&=\dot x_p^2+\dot y_p^2=\dot x^2+2l\cos\theta\,\dot x\dot\theta+l^2\dot\theta^2 \label{eq:vp2}
+\end{align}
+
+%======================================================================
+\section{Energi dan Lagrangian}
+
+Energi kinetik terdiri dari cart, batang (translasi pusat massa dan rotasi), serta rotor/pulley. Karena belt tidak selip, $\omega_m=\dot x/r$:
+\[
+T=\tfrac12M\dot x^2+\tfrac12mv_p^2+\tfrac12I\dot\theta^2+\tfrac12J_m\frac{\dot x^2}{r^2}.
+\]
+Dengan \eqref{eq:vp2} dan $J_p=I+ml^2$:
+\begin{equation}
+T=\tfrac12M_p\dot x^2+ml\cos\theta\,\dot x\dot\theta+\tfrac12J_p\dot\theta^2,\qquad M_p=M+m+\frac{J_m}{r^2} \label{eq:T}
+\end{equation}
+Energi potensial, bernilai nol saat menggantung, dan Lagrangian:
+\begin{align}
+V&=mgl(1-\cos\theta) \label{eq:V}\\
+\mathcal L&=T-V \label{eq:L}
+\end{align}
+
+%======================================================================
+\section{Persamaan Euler--Lagrange}
+
+\begin{equation}
+\frac{d}{dt}\frac{\partial\mathcal L}{\partial\dot q_i}-\frac{\partial\mathcal L}{\partial q_i}=Q_i,\qquad q=(x,\theta) \label{eq:EL}
+\end{equation}
+
+\textbf{Koordinat $x$.} $\partial\mathcal L/\partial\dot x=M_p\dot x+ml\cos\theta\,\dot\theta$ dan $\partial\mathcal L/\partial x=0$, sehingga
+\begin{equation}
+M_p\ddot x+ml\cos\theta\,\ddot\theta-ml\sin\theta\,\dot\theta^2=Q_x \label{eq:ELx}
+\end{equation}
+
+\textbf{Koordinat $\theta$.} $\partial\mathcal L/\partial\dot\theta=ml\cos\theta\,\dot x+J_p\dot\theta$ dan $\partial\mathcal L/\partial\theta=-ml\sin\theta\,\dot x\dot\theta-mgl\sin\theta$. Suku $ml\sin\theta\,\dot x\dot\theta$ dari kedua sisi saling menghilangkan:
+\begin{equation}
+ml\cos\theta\,\ddot x+J_p\ddot\theta+mgl\sin\theta=Q_\theta \label{eq:ELth}
+\end{equation}
+
+$Q_x$ dan $Q_\theta$ adalah gaya nonkonservatif, yaitu gaya motor dan gesekan (Bagian~\ref{sec:aktuator} dan~\ref{sec:gesekan}).
+
+%======================================================================
+\section{Aktuator: motor DC, belt, dan duty}\label{sec:aktuator}
+
+Induktansi armature diabaikan ($L_a\,di/dt\approx0$), sehingga $i=(V-K_e\omega_m)/R$ dan $\tau_m=K_ti$. Dengan $F=\tau_m/r$ dan $\omega_m=\dot x/r$ [3]:
+\begin{equation}
+F_m=\underbrace{\frac{K_t}{rR}}_{k_u}V-\underbrace{\frac{K_tK_e}{r^2R}}_{b_{em}}\dot x \label{eq:motor}
+\end{equation}
+Gesekan viskos cart $b_x$ digabung dengan redaman elektromekanik: $b_{eq}=b_x+b_{em}$.
+
+\textbf{Penyesuaian proyek.} Driver L298N diberi PWM 1~kHz. Tegangan rata-rata kira-kira $V\approx u\,V_s$, sehingga $V_s$ diserap ke $k_u$. Akibatnya $k_u$ bersatuan \textbf{N/duty} dan bergantung pada tegangan catu. Proyek ini tidak memakai PDM 100~Hz seperti [6].
+
+Driver dan gesekan membuat cart tidak bergerak pada duty kecil. Ada dua besaran deadzone yang diukur (Bagian~3):
+\begin{itemize}
+\item $u_b$: duty saat cart \textbf{mulai} bergerak dari diam (gesekan statik);
+\item $u_c$: offset duty saat cart \textbf{sudah} bergerak.
+\end{itemize}
+$u_c$ dibagi dua menurut $\rho\in[0,1]$, yang diukur dari perbandingan gesekan coast dan uji step:
+\begin{equation}
+F_k=k_u\,\rho\,u_c\ \ \text{(gesekan, ikut arah gerak)},\qquad u_{dz}=(1-\rho)\,u_c\ \ \text{(driver, ikut arah input)} \label{eq:rho}
+\end{equation}
+Gaya motor saat menyala dan saat dilepas (duty 0, coast):
+\begin{equation}
+F_m=\begin{cases}k_u\,\operatorname{sign}(u)\max(|u|-u_{dz},0)-b_{eq}\dot x, & u\neq0\\[2pt] -b_x\dot x, & u=0\end{cases} \label{eq:Fm}
+\end{equation}
+Nilai $k_u$, $b_{eq}$, $u_c$, dan $u_{dz}$ disimpan \textbf{per arah} (\kode{\_plus}, \kode{\_minus}) karena motor dan gesekan tidak simetris.
+
+%======================================================================
+\section{Gesekan}\label{sec:gesekan}
+
+\textbf{Cart} [4], [5]. Gesekan kinetik bekerja berlawanan arah gerak, $-F_k\operatorname{sign}(\dot x)$. Gesekan statik menahan cart selama cart diam dan $|u|<u_b$:
+\begin{equation}
+\dot x=0\ \wedge\ |u|<u_b\ \Rightarrow\ \ddot x=0 \label{eq:statik}
+\end{equation}
+Saat dilepas (coast), gesekan kinetik memakai nilai tersendiri $F_{k,\mathrm{lepas}}$. Simulator juga mencegah gesekan membalik arah gerak dalam satu langkah integrasi.
+
+\textbf{Poros batang.} Ada tiga suku: viskos $b_\theta\dot\theta$; Coulomb $T_k$ yang dihaluskan dengan $\tanh$ [4] ($\omega_s=0{,}02$~rad/s adalah konstanta penghalus, bukan hasil ukur); dan kuadratik $b_2\dot\theta|\dot\theta|$ [7]:
+\begin{equation}
+Q_\theta=-b_\theta\dot\theta-T_k\tanh(\dot\theta/\omega_s)-b_2\dot\theta|\dot\theta| \label{eq:poros}
+\end{equation}
+$b_2$ hanya dipakai jika data ayunan pada beberapa amplitudo mendukungnya: AIC turun lebih dari 10 \textbf{dan} jumlah kuadrat galat turun minimal 10\%. Jika tidak, $b_2=0$.
+
+%======================================================================
+\section{Model nonlinear lengkap}
+
+Substitusi \eqref{eq:Fm}, \eqref{eq:statik}, dan \eqref{eq:poros} ke \eqref{eq:ELx} dan \eqref{eq:ELth}:
+\begin{equation}
+\underbrace{\begin{bmatrix}M_p & ml\cos\theta\\ ml\cos\theta & J_p\end{bmatrix}}_{D(\theta)}
+\begin{bmatrix}\ddot x\\ \ddot\theta\end{bmatrix}=
+\begin{bmatrix}h_1\\ h_2\end{bmatrix} \label{eq:matriks}
+\end{equation}
+\begin{align*}
+h_1&=F_m-F_k\operatorname{sign}(\dot x)+ml\sin\theta\,\dot\theta^2,\\
+h_2&=-b_\theta\dot\theta-T_k\tanh(\dot\theta/\omega_s)-b_2\dot\theta|\dot\theta|-mgl\sin\theta.
+\end{align*}
+Determinan $\Delta(\theta)=M_pJ_p-(ml\cos\theta)^2>0$ untuk benda nyata, sehingga
+\begin{equation}
+\ddot x=\frac{J_ph_1-ml\cos\theta\,h_2}{\Delta(\theta)},\qquad \ddot\theta=\frac{-ml\cos\theta\,h_1+M_ph_2}{\Delta(\theta)} \label{eq:eksplisit}
+\end{equation}
+
+\textbf{Bentuk yang dipakai simulator} (\kode{simulasi.m}, fungsi \kode{langkah}). $\ddot\theta$ dieliminasi dari baris pertama~\eqref{eq:matriks}:
+\begin{equation}
+M_e\ddot x=F_m-F_k\operatorname{sign}(\dot x)+\underbrace{ml\sin\theta\,\dot\theta^2-\frac{ml\cos\theta}{J_p}\,h_2}_{\text{reaksi batang ke cart}},\qquad M_e=M_p-\frac{(ml\cos\theta)^2}{J_p}=\frac{\Delta(\theta)}{J_p} \label{eq:simulator}
+\end{equation}
+Langkah integrasi $h=T_s/10=1$~ms. Kecepatan cart dihitung setengah implisit (tetap stabil untuk $b_{eq}$ besar), lalu batang diintegrasikan dengan $\ddot x$ yang sama.
+
+\subsection{Bentuk ternormalisasi (dipakai identifikasi dan swing-up)}
+
+Bagi \eqref{eq:ELth} dengan $J_p$ dan definisikan
+\begin{equation}
+\omega^2=\frac{mgl}{J_p},\qquad c=\frac{ml}{J_p}=\frac{\omega^2}{g},\qquad b=\frac{b_\theta}{J_p},\qquad f_p=\frac{T_k}{J_p},\qquad b_{2,id}=\frac{b_2}{J_p} \label{eq:normal}
+\end{equation}
+\begin{equation}
+\ddot\theta=-\omega^2\sin\theta-b\dot\theta-f_p\operatorname{sign}\dot\theta-b_{2,id}\dot\theta|\dot\theta|-c\cos\theta\,\ddot x \label{eq:batang}
+\end{equation}
+Persamaan~\eqref{eq:batang} penting karena $\omega$, $b$, $f_p$, $b_{2,id}$, dan $c$ \textbf{dapat diukur tanpa mengetahui} $m$, $l$, atau $J_p$. Identitas $c=\omega^2/g$ berlaku tepat untuk benda kaku. Karena skala cart diambil dari spesifikasi encoder dan pulley, identitas ini menjadi pemeriksa independen: $c$ yang diukur dari uji step harus sama dengan $\omega^2/g$ dari periode ayunan (Bagian~3). Hanya jika skala cart tidak diketahui sama sekali, identitas ini dipakai untuk menghitungnya.
+
+\textbf{Cart saja.} Jika reaksi batang diabaikan, baris pertama dengan \eqref{eq:rho}--\eqref{eq:Fm} menjadi model orde satu:
+\begin{equation}
+M_p\dot v=k_u(u-u_c)-b_{eq}v\ \iff\ \dot v=\frac{K(u-u_c)-v}{\tau},\qquad K=\frac{k_u}{b_{eq}},\quad \tau=\frac{M_p}{b_{eq}} \label{eq:step}
+\end{equation}
+Model inilah yang difit dari uji step. Kebalikannya, $k_u=M_pK/\tau$ dan $b_{eq}=M_p/\tau$ (\kode{fisik.m}).
+
+\textbf{Energi ternormalisasi} (dipakai swing-up, Bagian~7):
+\begin{equation}
+E=\frac{\dot\theta^2}{2\omega^2}-\cos\theta-1,\qquad E=-2\ \text{(diam menggantung)},\quad E=0\ \text{(diam tegak)} \label{eq:energi}
+\end{equation}
+
+%======================================================================
+\section{Asumsi dan batas berlaku}
+
+\begin{enumerate}
+\item Batang kaku dengan satu derajat kebebasan; rel lurus dan datar.
+\item Belt tidak selip dan tidak lentur; backlash diabaikan.
+\item Induktansi motor diabaikan (dinamika listrik jauh lebih cepat dari $\tau$).
+\item $J_m/r^2$ \textbf{tidak teridentifikasi terpisah}, sehingga dipakai $M_p=M+m$; pengaruhnya diuji lewat variasi $M\times1{,}15$.
+\item Gesekan cart dianggap sama di seluruh rel. Data 29~Nov menunjukkan gesekan berubah sepanjang rel; \kode{auto\_kalibrasi} mengukur $u_b$ di 5~posisi untuk melihat besarnya.
+\item $k_u$ hanya berlaku pada tegangan catu saat kalibrasi.
+\end{enumerate}
+
+%======================================================================
+\section{Pemeriksaan yang sudah dilakukan}
+
+\begin{itemize}
+\item Dengan parameter CTMS [2] ($M=0{,}5$; $m=0{,}2$; $l=0{,}3$; $I=0{,}006$; $b=0{,}1$; input gaya), model linear dari persamaan ini menghasilkan matriks $A$ dan $B$ CTMS dengan selisih $<10^{-4}$. Penyebut Saco [1], $\gamma=M(I+ml^2)+mI$, sama dengan $\Delta$ untuk $M_p=M+m$.
+\item Cart tanpa gesekan di simulator: momentum horizontal kekal (0,6\%), dan cart bergeser $-(ml/M_p)\sin\theta$ sesuai teori.
+\item Simulator nonlinear dibandingkan model linear dari $\phi_0=0{,}5^\circ$ tanpa gesekan: selisih 0,04$^\circ$ setelah 0,6~s.
+\end{itemize}
+
+%======================================================================
+\section{Parameter yang perlu disesuaikan jika alat tidak sesuai simulasi}
+
+\begin{tabularx}{\textwidth}{@{}P{4.3cm} P{4.1cm} L@{}}
+\toprule
+Gejala di alat & Parameter yang dicurigai & Tindakan \\
+\midrule
+Cart lebih lambat/cepat dari simulasi pada duty yang sama & $k_u$, $b_{eq}$ (lewat $K$, $\tau$); tegangan catu berubah & Ukur tegangan catu saat berbeban; ulangi uji step. Jangan mencampur sesi dengan tegangan berbeda \\
+Respons kiri dan kanan tidak simetris & nilai per arah \kode{\_plus}/\kode{\_minus} & Pastikan keduanya terukur; periksa rel, belt, carriage \\
+Cart tersendat atau diam pada duty kecil & $u_b$, $u_c$, $\rho$ & Ulangi deadzone di beberapa posisi; jika $\rho$ belum teridentifikasi, uji desain pada kedua ujung selangnya \\
+Cart lebih berat di dekat ujung rel & gesekan bergantung posisi (asumsi 5) & Perbaiki mekanik atau persempit daerah aman \\
+Batang berayun lebih lama/singkat dari simulasi & $b$, $f_p$, $b_2$ & Ulangi ayunan pada beberapa amplitudo; periksa baut poros \\
+Periode ayunan berbeda & $\omega$ (artinya $J_p$) & Ulangi ayunan; jangan ganti dengan nilai teori $mL^2/3$ \\
+Batang bereaksi lebih kuat/lemah terhadap percepatan cart & $c$, skala cart, $M_p$ ($J_m/r^2$) & Bandingkan \kode{c\_ukur} dengan $\omega^2/g$ (batas 10\%); jika selisih besar, periksa skala cart lewat jarak dua tanda rel atau penggaris (menu~3), lalu jumlah gigi pulley encoder \\
+Arah reaksi batang terbalik & tanda $x$/$\theta$ & \kode{c\_ukur} harus $>0$; ulangi uji tanda \\
+Osilasi kecil cart yang tidak muncul di simulasi & backlash, kelenturan belt (asumsi 2) & Belum dimodelkan; periksa ketegangan belt \\
+\bottomrule
+\end{tabularx}
+
+%======================================================================
+\section{Peta persamaan ke kode}
+
+\begin{tabularx}{\textwidth}{@{}P{5.2cm} L@{}}
+\toprule
+Persamaan & Kode \\
+\midrule
+\eqref{eq:rho}, \eqref{eq:Fm}, \eqref{eq:normal}, \eqref{eq:step} & \kode{matlab/+pendulum/fisik.m} \\
+\eqref{eq:statik}, \eqref{eq:matriks}--\eqref{eq:simulator} & \kode{matlab/+pendulum/simulasi.m}, fungsi \kode{langkah} \\
+\eqref{eq:batang} fit ayunan & \kode{matlab/identifikasi.m}: \kode{ayun}, \kode{sim\_ayun}, \kode{redaman\_amplitudo} \\
+\eqref{eq:step} fit step & \kode{matlab/identifikasi.m}: \kode{motor}, \kode{model\_motor} \\
+\eqref{eq:energi} energi & \kode{matlab/+pendulum/swingup.m}, \kode{firmware/kendali/inti.h} \\
+\bottomrule
+\end{tabularx}
+
+\end{document}

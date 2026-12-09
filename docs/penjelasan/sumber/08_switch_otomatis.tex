@@ -1,0 +1,238 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=2.2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,array,longtable}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage{fancyhdr}
+
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcommand{\kode}[1]{\texttt{\small #1}}
+\setlist{itemsep=2pt,topsep=3pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\renewcommand{\arraystretch}{1.25}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\small EL4031 Sistem Kendali Multivariabel --- Tugas Besar}
+\rhead{\small Bagian 8: Switch otomatis}
+\cfoot{\small \thepage}
+
+\title{\textbf{Bagian 8 --- Perpindahan Otomatis antara Swing-up dan Balancing}\\[4pt]
+\large Dokumen 8 dari 8: syarat tangkap, mesin keadaan firmware, dan pengaman}
+\author{Inverted Pendulum EL4031}
+\date{9 Desember 2026}
+
+\begin{document}
+\maketitle
+\thispagestyle{fancy}
+
+Swing-up (Bagian~7) dan balancing (Bagian~5--6) adalah dua hukum kendali yang berbeda. Dokumen ini menjelaskan kapan firmware berpindah dari satu ke yang lain:
+\begin{itemize}
+\item kapan batang dianggap \emph{bisa ditangkap} oleh balancing;
+\item apa yang terjadi saat batang jatuh;
+\item bagaimana mode \kode{AUTO} memilih sendiri antara swing-up dan angkat manual;
+\item pengaman yang berlaku di semua mode.
+\end{itemize}
+Inti dokumen ini adalah syarat tangkap, yang diturunkan dari mode tidak stabil model linear (Bagian~4).
+
+\textbf{Status hasil (9 Des 2026).} Perpindahan ini \textbf{belum diuji di alat}. Swing-up masih dikunci (\kode{SWINGUP = false}), sehingga mode \kode{AUTO} saat ini hanya bisa memakai jalur angkat manual. Sudah diuji: firmware dengan \emph{alat tiruan} di PC (\kode{docs/panduan\_kendali.md}) dan simulasi MATLAB. Semua angka hasil di dokumen ini berasal dari \kode{muat\_parameter('contoh')}, yaitu parameter karangan.
+
+Kode yang terkait:
+\begin{itemize}
+\item \kode{firmware/kendali/inti.h}: \kode{bisaDitangkap} (syarat tangkap), \kode{isiObserver};
+\item \kode{firmware/kendali/kendali.ino}: mesin keadaan (\kode{kendali}), pengaman (tiap 2~ms), perintah \kode{BAL}, \kode{SWING}, \kode{AUTO};
+\item \kode{matlab/+pendulum/simulasi.m}: syarat tangkap, jatuh lalu swing-up lagi, dan pengaman yang sama dengan firmware.
+\end{itemize}
+
+%======================================================================
+\section{Referensi}
+
+\begin{longtable}{@{}l P{10.3cm} P{4.6cm}@{}}
+\toprule
+No & Referensi & Yang diambil \\
+\midrule
+\endhead
+{[1]} & K.~J.~Åström, K.~Furuta, ``Swinging up a pendulum by energy control,'' \emph{Automatica}, vol.~36, no.~2, pp.~287--295, 2000. & Struktur swing-up lalu pindah ke controller lokal \\
+{[2]} & M.~W.~Spong, ``The swing up control problem for the Acrobot,'' \emph{IEEE Control Systems Magazine}, vol.~15, no.~1, pp.~49--55, 1995. & Pindah ke LQR saat state masuk daerah tarik \\
+{[3]} & T.~Hu, Z.~Lin, \emph{Control Systems with Actuator Saturation: Analysis and Design}. Birkhäuser, 2001, \S2. & Daerah yang bisa dikendalikan (null controllable region) untuk mode tidak stabil dengan input terbatas \\
+{[4]} & Bagian~4 dan 5 dokumen ini. & Pole tidak stabil $p$, model cart orde satu, gain $K$ \\
+\bottomrule
+\end{longtable}
+
+%======================================================================
+\section{Syarat tangkap}
+
+Balancing hanya berhasil jika state berada di \emph{daerah tarik} controller, dengan input yang terbatas ($|u_m|\le u_{m,\max}$) dan rel yang terbatas ($|x|\le X$). Daerah tarik sebenarnya tidak bisa dihitung di ESP32, sehingga dipakai pendekatan dari mode tidak stabil.
+
+\textbf{Mode tidak stabil (model sederhana).} Abaikan redaman batang dan reaksi batang ke cart ($\mu=0$). Model linear Bagian~2 menjadi
+\begin{equation}
+\ddot\phi=\omega^2\phi+c\,\dot v,\qquad \dot v=\frac{Ku_m-v}{\tau} \label{eq:sederhana}
+\end{equation}
+Cari kombinasi $z=\phi+\dot\phi/\omega-\kappa v$ yang dinamikanya hanya bergantung pada dirinya sendiri:
+\begin{equation}
+\dot z=\omega z+\kappa\,\omega K\,u_m\qquad\text{jika}\qquad \kappa=\frac{c}{\omega(1+\omega\tau)} \label{eq:z}
+\end{equation}
+Turunannya: $\dot z=\omega\phi+\dot\phi+\big(c/\omega-\kappa\big)\dot v$. Agar suku $v$ sama dengan $-\omega\kappa v$, haruslah $(c/\omega-\kappa)/\tau=\omega\kappa$, sehingga diperoleh $\kappa$ di atas.
+
+\textbf{Daerah yang bisa dikendalikan} [3]. Mode $\dot z=\omega z+\beta u_m$ dengan $\omega>0$ dan $|u_m|\le u_{m,\max}$ hanya bisa dibawa kembali ke nol jika $|\beta|u_{m,\max}>\omega|z|$, yaitu
+\begin{equation}
+|z|<\kappa K u_{m,\max}=\kappa\,v_{\max} \label{eq:batas}
+\end{equation}
+Di luar batas ini, input terbesar pun tidak bisa menghentikan batang yang jatuh, berapa pun gain-nya.
+
+\textbf{Syarat tangkap di firmware} (\kode{bisaDitangkap}), dengan $\dot\phi_f=\dot\theta_f$ dari EMA:
+\begin{equation}
+|\phi|<\phi_{\mathrm{tangkap}}\quad\wedge\quad\Big|\phi+\frac{\dot\phi_f}{\omega}-\kappa v_f\Big|<0{,}7\,\kappa v_{\max}\quad\wedge\quad|x|<0{,}9X \label{eq:tangkap}
+\end{equation}
+\begin{itemize}
+\item Faktor 0,7 menyisakan 30\% input untuk mode stabil, tunda, dan galat model (\textbf{pilihan desain}).
+\item $|x|<0{,}9X$: \eqref{eq:batas} tidak memperhitungkan panjang rel, sehingga cart di dekat ujung rel tidak boleh langsung balancing.
+\item $\phi_{\mathrm{tangkap}}$ membatasi sudut agar model linear masih masuk akal. Nilainya dipilih oleh pencarian swing-up (Bagian~7): $18^\circ$ pada angka contoh. Untuk angkat manual dipakai $6^\circ$ (\kode{LEPAS\_MAKS}).
+\item Dari diam ($\dot\phi=v=0$), \eqref{eq:batas} memberi sudut terbesar $\kappa v_{\max}$. Inilah ``batas teoretis sudut awal'' yang dicetak \kode{simulasi\_swingup}.
+\end{itemize}
+
+\textbf{Pemeriksaan terhadap model lengkap} (parameter contoh, angka karangan):
+\begin{center}
+\begin{tabularx}{\textwidth}{@{}P{7.4cm} L L@{}}
+\toprule
+Besaran & Pendekatan \eqref{eq:z} & Model linear dua arah \\
+\midrule
+Koefisien mode $[x,\ v,\ \phi,\ \dot\phi]$ & $[0;\ -0{,}500;\ 1;\ 0{,}154]$ & $[0;\ -0{,}507;\ 1;\ 0{,}148]$ \\
+Laju pertumbuhan & $\omega=6{,}50$ 1/s & $p=6{,}62$ 1/s \\
+Batas $\kappa v_{\max}$ (sebagai sudut) & $12{,}8^\circ$ & $13{,}0^\circ$ \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Kolom kanan adalah vektor eigen kiri $A$ untuk pole tidak stabil $p$ (Bagian~4), dinormalkan agar koefisien $\phi$ bernilai 1, dengan batas $|w^\top B|u_{m,\max}/p$. Pendekatan sederhana berbeda kurang dari 4\%, sehingga cukup untuk dihitung di ESP32.
+
+\textbf{Pemeriksaan terhadap simulasi nonlinear.} Dari 351 keadaan awal ($\phi=-18^\circ\ldots18^\circ$, $\dot\phi=-2\ldots2$~rad/s, $v=-0{,}2;\ 0;\ 0{,}2$~m/s, $x=0$), balancing langsung disimulasikan, lalu hasilnya dibandingkan dengan \eqref{eq:tangkap}:
+\begin{center}
+\begin{tabular}{@{}l c c c c@{}}
+\toprule
+ & Diizinkan, berhasil & Diizinkan, gagal & Ditolak, berhasil & Ditolak, gagal \\
+\midrule
+C1 & 111 & 14 & 16 & 210 \\
+C2 & 113 & 12 & 16 & 210 \\
+\bottomrule
+\end{tabular}
+\end{center}
+Syarat tangkap cocok dengan hasil simulasi pada 91\% keadaan. Pada C1, semua 14 kasus ``diizinkan tetapi gagal'' berhenti karena \kode{BATAS\_PREDIKSI}, dan semuanya berada dekat batas ($|z|/\kappa v_{\max}=0{,}54$--$0{,}69$). Mode masih bisa dihentikan, tetapi cart butuh lebih dari 90~mm rel untuk melakukannya. Jadi pada rel contoh, \textbf{panjang rel lebih membatasi daripada duty}. Sebagian besar kasus ``ditolak tetapi berhasil'' tepat di $|\phi|=18^\circ$, yang ditolak oleh syarat sudut yang ketat ($<$).
+
+%======================================================================
+\section{Mesin keadaan firmware}
+
+Ada tiga perintah dari laptop (\kode{lab\_kendali}):
+\begin{itemize}
+\item \kode{BAL c d}: hanya angkat manual (mulai di \kode{ANGKAT});
+\item \kode{SWING c d}: swing-up dari menggantung (mulai di \kode{SWING});
+\item \kode{AUTO c d}: firmware memilih sendiri (mulai di \kode{TUNGGU}).
+\end{itemize}
+Di sini \kode{c} adalah controller (1 = C1, 2 = C2) dan \kode{d} adalah durasi (ms). Transisinya, dievaluasi setiap 10~ms:
+
+\begin{longtable}{@{}P{2.3cm} P{2.3cm} P{6.6cm} P{3.8cm}@{}}
+\toprule
+Dari & Ke & Syarat & Catatan \\
+\midrule
+\endhead
+\kode{TUNGGU} & \kode{ANGKAT} & $|\phi|<30^\circ$ (batang sedang diangkat ke tegak) & motor mati \\
+\kode{TUNGGU} & \kode{SWING} & \kode{SWINGUP} diizinkan, batang belum pernah diangkat di uji ini, menggantung diam ($|\theta|<3^\circ$, $|\dot\theta|<0{,}3$~rad/s) selama 0,3~s, $|x|<0{,}2X$ & waktu swing-up dihitung dari sini (dorongan awal) \\
+\kode{ANGKAT} & \kode{TUNGGU} & hanya \kode{AUTO}: $|\phi|>45^\circ$ (diturunkan lagi) & histeresis 30/45°; swing-up tidak dimulai sendiri setelahnya, karena tangan mungkin masih dekat \\
+\kode{ANGKAT} & \kode{LEPAS} & $|\phi|<3^\circ$, $|\dot\phi|<0{,}3$~rad/s, $|x|<0{,}3X$ selama 0,3~s & laptop menampilkan ``LEPASKAN SEKARANG'' \\
+\kode{LEPAS} & \kode{ANGKAT} & syarat tangkap \eqref{eq:tangkap} dengan $6^\circ$ tidak terpenuhi & \\
+\kode{LEPAS} & \kode{BALANCE} & batang bergerak sendiri: $|\phi-\phi_{\mathrm{tahan}}|>0{,}8^\circ$, $|\dot\phi|>0{,}08$~rad/s, menjauhi tegak ($\phi\dot\phi>0$) & observer diisi; motor mulai menyala \\
+\kode{SWING} & \kode{BALANCE} & syarat tangkap \eqref{eq:tangkap} dengan $\phi_{\mathrm{tangkap}}$ & observer diisi \\
+\kode{SWING} & berhenti & $E>1$ (\kode{ENERGI\_BERLEBIH}) & batang berputar terlalu cepat \\
+\kode{BALANCE} & \kode{SWING} & $|\phi|>25^\circ$ dan swing-up aktif (\kode{SWING}, atau \kode{AUTO} dengan \kode{SWINGUP}) & maksimal 3 kali; ke-4 \kode{GAGAL\_TANGKAP} \\
+\kode{BALANCE} & berhenti & $|\phi|>25^\circ$ tanpa swing-up aktif (\kode{JATUH}) & \\
+\bottomrule
+\end{longtable}
+
+\textbf{Kenapa motor menunggu batang dilepas.} Gain posisi $K$ bernilai negatif (Bagian~5). Jika balancing dimulai saat batang masih dipegang pada sudut tetap, controller terus menggeser cart dan cart lari dari tengah. Karena itu \kode{LEPAS} menunggu tanda bahwa batang bergerak sendiri. $\phi_{\mathrm{tahan}}$ mengikuti gerakan tangan yang lambat dengan filter $\phi_{\mathrm{tahan}}\leftarrow\phi_{\mathrm{tahan}}+0{,}02(\phi-\phi_{\mathrm{tahan}})$.
+
+\textbf{Saat berpindah ke balancing.} Observer C2 diisi dengan $[x,\ v_f,\ \phi,\ \dot\phi_f]$ (\kode{isiObserver}). Tidak ada integrator, sehingga tidak ada state controller yang harus diselaraskan. Tetapi duty bisa melompat. Pada simulasi contoh, batang ditangkap pada $\phi=17{,}3^\circ$, $\dot\phi=-2{,}63$~rad/s, dan duty melompat dari 0,59 (swing-up) ke 1,0 (jenuh) pada sampel pertama balancing. Lompatan ini wajar karena batang ditangkap jauh dari tegak, dan simulasi tetap berhasil.
+
+\textbf{Saat jatuh lalu swing-up lagi.} Waktu swing-up tidak direset, sehingga dorongan awal (Bagian~7) tidak diulang. Energi batang yang jatuh dari atas sudah besar, sehingga swing-up langsung bekerja dengan hukum energi.
+
+%======================================================================
+\section{Pengaman}
+
+Pengaman diperiksa setiap 2~ms, terpisah dari kendali 10~ms, dan berlaku di semua mode yang bisa menyalakan motor. Simulasi memakai pengaman yang sama untuk batas rel, prediksi batas, energi, jatuh, dan gagal tangkap.
+\begin{center}
+\begin{tabularx}{\textwidth}{@{}P{4.2cm} L@{}}
+\toprule
+Alasan berhenti & Syarat \\
+\midrule
+\kode{BATAS\_PREDIKSI} & posisi cart ditambah jarak tempuh selama waktu berhenti \kode{TSTOP\_MS} (kecepatan dari jendela 20~ms) melewati batas rel \\
+\kode{BATAS\_TERLEWATI} & cart sudah melewati batas rel \\
+\kode{MACET}, \kode{ARAH\_SALAH} & duty di atas $u_b$ selama 150~ms tetapi cart tidak bergerak, atau bergerak berlawanan \\
+\kode{ENCODER\_ILEGAL} & lebih dari 5 transisi encoder ilegal dalam satu uji \\
+\kode{HEARTBEAT\_PUTUS} & tidak ada pesan dari laptop selama 300~ms \\
+\kode{BATANG\_TIDAK\_SIAP}, \kode{TIDAK\_DIANGKAT} & motor mati menunggu lebih dari 30~s \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Setelah berhenti, motor direm 300~ms, lalu dilepas.
+
+%======================================================================
+\section{Hasil simulasi (parameter contoh, angka karangan)}
+
+\begin{itemize}
+\item Swing-up sampai tangkap berhasil untuk C1 dan C2 pada model nominal dan 9 variasi parameter (Bagian~7), memakai syarat tangkap \eqref{eq:tangkap}.
+\item Sudut tangkap $8^\circ$, $12^\circ$, $15^\circ$, $18^\circ$, atau $22^\circ$ semuanya berhasil, dengan waktu tangkap 7,45; 6,31; 6,29; 6,26; dan 6,24~s. Sudut tangkap kecil membuat swing-up menunggu satu ayunan lebih lama. Sudut besar tidak membuat balancing gagal karena bagian kedua \eqref{eq:tangkap} tetap menyaring keadaan yang tidak bisa dihentikan.
+\item Simulasi belum memuat mesin keadaan angkat manual (\kode{TUNGGU}, \kode{ANGKAT}, \kode{LEPAS}). Jalur itu baru diuji dengan alat tiruan di PC.
+\end{itemize}
+
+%======================================================================
+\section{Uji di alat}
+
+\begin{enumerate}
+\item \textbf{Uji kering (menu~4).} Motor tidak menyala. Di mode ini firmware menghitung hukum balancing jika $|\phi|<25^\circ$ dan swing-up jika tidak, \emph{tanpa} memakai syarat tangkap. Gerakkan batang dengan tangan melewati tegak untuk memeriksa tanda kedua hukum, lalu hitung $z/\kappa v_{\max}$ dari log secara offline untuk melihat kapan syarat \eqref{eq:tangkap} akan terpenuhi.
+\item \textbf{Angkat manual dengan \kode{BAL}, lalu \kode{AUTO}.} Pastikan \kode{LEPAS} $\to$ \kode{BALANCE} hanya terjadi setelah batang dilepas, dan menurunkan batang di \kode{AUTO} kembali ke \kode{TUNGGU} tanpa swing-up.
+\item \textbf{\kode{SWING} dan \kode{AUTO} dengan swing-up} (setelah \kode{SWINGUP = true}). Catat setiap perpindahan: waktu, $\phi$, $\dot\phi$, $v$, $x$ saat tangkap, berhasil atau jatuh, berapa kali swing-up ulang, dan alasan berhenti.
+\item \textbf{Analisis.} Untuk setiap tangkap, hitung $z/\kappa v_{\max}$ dari log, lalu bandingkan yang berhasil dan yang jatuh. Data ini menunjukkan apakah faktor 0,7 dan $\phi_{\mathrm{tangkap}}$ terlalu longgar atau terlalu ketat untuk alat.
+\end{enumerate}
+
+%======================================================================
+\section{Parameter yang perlu disesuaikan jika alat tidak sesuai simulasi}
+
+\begin{longtable}{@{}P{4.2cm} P{4.0cm} P{7.2cm}@{}}
+\toprule
+Gejala & Parameter yang disesuaikan & Tindakan \\
+\midrule
+\endhead
+Sering jatuh sesaat setelah tangkap & faktor 0,7; $\phi_{\mathrm{tangkap}}$ & Perketat (0,5--0,6; sudut lebih kecil); periksa $\omega$, $\tau$, $c$ karena $\kappa$ dihitung dari ketiganya \\
+Berhenti \kode{BATAS\_PREDIKSI} sesaat setelah tangkap & syarat $|x|<0{,}9X$; faktor 0,7 & Rel lebih membatasi daripada duty: perketat syarat posisi (misalnya $0{,}6X$) atau faktor 0,7; perkecil $A$ swing-up \\
+Swing-up terus berayun di atas tanpa pernah tertangkap & $\phi_{\mathrm{tangkap}}$, faktor 0,7, $v_{\max}$ & Periksa log $z/\kappa v_{\max}$ saat lewat atas; jika selalu sedikit di atas 0,7, swing-up terlalu bertenaga (energi atau zona luncur, Bagian~7) \\
+\kode{ENERGI\_BERLEBIH} & \kode{ENERGI\_MAKS}; $\omega$ & Energi (Bagian~7) memakai $\omega$; jika $\omega$ salah, $E$ salah. Perbaiki $\omega$ sebelum menaikkan batas \\
+\kode{LEPAS} tidak pernah pindah ke \kode{BALANCE} & \kode{LEPAS\_RAD}, \kode{LEPAS\_W} & Batang terlalu tegak saat dilepas; turunkan ambang sedikit atau lepaskan dengan kemiringan kecil \\
+Cart lari saat batang masih dipegang & \kode{LEPAS\_RAD}, \kode{LEPAS\_W} & Ambang terlalu kecil, sehingga gerak tangan dianggap lepas: naikkan ambang \\
+\kode{AUTO} memulai swing-up padahal tangan masih dekat & histeresis \kode{TEGAK\_RAD}/\kode{TURUN\_RAD} & Perbesar \kode{TURUN\_RAD}; atau pakai \kode{BAL} dan \kode{SWING} terpisah \\
+\kode{MACET} saat swing-up & \kode{MACET\_MS}, \kode{MACET\_COUNT}; gesekan rel & Periksa rel dan sabuk dulu (gesekan berbeda sepanjang rel, sesi 29 Nov); baru longgarkan ambang \\
+\bottomrule
+\end{longtable}
+Ambang di \kode{kendali.ino} adalah \textbf{pilihan desain} (bagian ``Batas pengaman''). Ambang yang juga dipakai simulasi ($\phi_{\mathrm{tangkap}}$, faktor 0,7, $0{,}9X$, $25^\circ$, $E>1$, 3 kali gagal) harus diubah di firmware \emph{dan} \kode{simulasi.m} bersamaan, lalu \kode{simulasi\_swingup} dan \kode{uji\_ketahanan} dijalankan ulang.
+
+%======================================================================
+\section{Peta persamaan ke kode}
+
+\begin{tabularx}{\textwidth}{@{}P{5.2cm} L@{}}
+\toprule
+Persamaan / bagian & Kode \\
+\midrule
+\eqref{eq:z}, \eqref{eq:tangkap} syarat tangkap & \kode{inti.h} \kode{bisaDitangkap}; \kode{simulasi.m} (pindah mode) \\
+\eqref{eq:batas} batas teoretis & \kode{simulasi\_swingup.m} \kode{cek\_stabil} \\
+Mesin keadaan & \kode{kendali.ino} \kode{kendali()} dan \kode{perintah()} \\
+Pengaman & \kode{kendali.ino} (pemeriksaan 2~ms); \kode{simulasi.m} (pengaman yang sama) \\
+Inisialisasi observer & \kode{inti.h} \kode{isiObserver} \\
+Perbandingan dengan vektor eigen dan 351 keadaan awal & dihitung untuk dokumen ini (belum menjadi skrip repo) \\
+\bottomrule
+\end{tabularx}
+
+\end{document}

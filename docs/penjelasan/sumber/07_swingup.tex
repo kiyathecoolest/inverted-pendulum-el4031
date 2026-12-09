@@ -1,0 +1,220 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=2.2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,array,longtable}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage{fancyhdr}
+
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcommand{\kode}[1]{\texttt{\small #1}}
+\setlist{itemsep=2pt,topsep=3pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\renewcommand{\arraystretch}{1.25}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\small EL4031 Sistem Kendali Multivariabel --- Tugas Besar}
+\rhead{\small Bagian 7: Swing-up}
+\cfoot{\small \thepage}
+
+\title{\textbf{Bagian 7 --- Metode Swing-up}\\[4pt]
+\large Dokumen 7 dari 8: pemompaan energi, servo posisi cart, kompensasi reaksi batang, dan pencarian parameter}
+\author{Inverted Pendulum EL4031}
+\date{6 Desember 2026}
+
+\begin{document}
+\maketitle
+\thispagestyle{fancy}
+
+Swing-up membawa batang dari menggantung diam ($\theta=0$) sampai dekat tegak ($\theta=\pm\pi$) dengan kecepatan cukup kecil sehingga balancing (Bagian~5--6) bisa mengambil alih. Hukum swing-up bersifat nonlinear dan tidak memakai model linear Bagian~2. Dokumen ini membahas hukumnya. Syarat perpindahan ke balancing dan kembalinya ke swing-up dibahas di Bagian~8.
+
+\textbf{Status hasil (6 Des 2026).} Swing-up \textbf{belum diuji di alat}, dan di firmware saat ini masih \textbf{dikunci} (\kode{SWINGUP = false} di \kode{parameter.h}). Kunci hanya dibuka oleh \kode{ekspor\_parameter} jika simulasi C1 dan C2 berhasil pada model nominal \emph{dan} semua variasi parameter. Semua angka hasil di dokumen ini berasal dari \kode{muat\_parameter('contoh')}, yaitu parameter karangan.
+
+Kode yang terkait:
+\begin{itemize}
+\item \kode{matlab/+pendulum/swingup.m} dan \kode{firmware/kendali/inti.h} (\kode{Kendali::swingup}): hukum swing-up, identik di keduanya;
+\item \kode{matlab/simulasi\_swingup.m}: pencarian parameter swing-up dan simulasi swing-up + balancing;
+\item \kode{matlab/uji\_ketahanan.m}: swing-up pada semua variasi parameter;
+\item \kode{matlab/ekspor\_parameter.m}: syarat membuka kunci \kode{SWINGUP}.
+\end{itemize}
+
+%======================================================================
+\section{Referensi}
+
+\begin{longtable}{@{}l P{10.3cm} P{4.6cm}@{}}
+\toprule
+No & Referensi & Yang diambil \\
+\midrule
+\endhead
+{[1]} & K.~J.~Åström, K.~Furuta, ``Swinging up a pendulum by energy control,'' \emph{Automatica}, vol.~36, no.~2, pp.~287--295, 2000. & Hukum energi: dorongan searah $\dot\theta\cos\theta$, jenuh terhadap $E$ \\
+{[2]} & M.~W.~Spong, ``The swing up control problem for the Acrobot,'' \emph{IEEE Control Systems Magazine}, vol.~15, no.~1, pp.~49--55, 1995. & Swing-up berbasis energi, pemisahan swing-up dan balancing \\
+{[3]} & Bagian~1 dokumen ini (model dua arah, rujukan Saco 2019, CTMS, Siradjuddin 2017). & Persamaan cart--batang dan reaksi batang ke cart \\
+{[4]} & K.~Ogata, \emph{Modern Control Engineering}, 5th ed. Prentice Hall, 2010, \S5. & Servo posisi orde satu, keterlambatan fase \\
+\bottomrule
+\end{longtable}
+
+%======================================================================
+\section{Energi batang dan cara memompanya}
+
+\textbf{Energi ternormalisasi.} Energi batang (kinetik rotasi ditambah potensial), dibagi $mgl$ dan digeser agar tegak diam bernilai nol [1]:
+\begin{equation}
+E=\frac{\dot\theta^2}{2\omega^2}-\cos\theta-1,\qquad E=-2\ \text{(menggantung diam)},\qquad E=0\ \text{(tegak diam)} \label{eq:E}
+\end{equation}
+dengan $\omega^2=mgl/J_p$ (Bagian~1). Batang sampai di atas dengan kecepatan hampir nol jika $E$ dibawa tepat ke 0.
+
+\textbf{Laju perubahan energi.} Dari persamaan batang Bagian~1, $J_p\ddot\theta=-ml\cos\theta\,\ddot x-mgl\sin\theta-b_{\theta}\dot\theta-\ldots$, sehingga
+\begin{equation}
+\dot E=\frac{\dot\theta}{\omega^2}\big(\ddot\theta+\omega^2\sin\theta\big)=-\frac{c}{\omega^2}\,\dot\theta\cos\theta\;\ddot x\;-\;\text{(redaman)},\qquad c=\frac{ml}{J_p} \label{eq:Edot}
+\end{equation}
+Cart menambah energi paling cepat jika percepatannya berlawanan tanda dengan $\dot\theta\cos\theta$: $\ddot x\propto-\operatorname{sign}(\dot\theta\cos\theta)$ [1].
+
+\textbf{Dari percepatan ke posisi.} Rel pendek, sehingga yang diatur adalah \emph{posisi} cart, bukan percepatannya. Untuk gerak bolak-balik $x\approx A\sin\Omega t$ berlaku $\ddot x=-\Omega^2x$: posisi dan percepatan berlawanan fase. Jadi target posisi yang \emph{searah} dengan $\dot\theta\cos\theta$ menghasilkan percepatan yang memompa energi, dan cart tetap di dalam $\pm A$.
+
+%======================================================================
+\section{Hukum swing-up}
+
+Setiap $T_s=10$~ms (\kode{swingup.m}, identik dengan \kode{inti.h}):
+
+\textbf{Langkah 1: prediksi fase.} Servo posisi cart tertinggal dari targetnya. Karena itu tanda target dihitung dari fase batang $t_\ell$ detik ke depan, dengan empat langkah Euler pendulum tanpa redaman:
+\begin{equation}
+\dot\theta_p\leftarrow\dot\theta_p-\omega^2\sin\theta_p\,\tfrac{t_\ell}{4},\qquad \theta_p\leftarrow\theta_p+\dot\theta_p\,\tfrac{t_\ell}{4}\qquad(4\times,\ \text{mulai dari }\theta,\ \dot\theta_f) \label{eq:lead}
+\end{equation}
+
+\textbf{Langkah 2: target posisi.}
+\begin{equation}
+x_r=\begin{cases}A & t<0{,}2\text{ s (dorongan awal, karena batang masih diam)}\\
+0 & |\phi|<\phi_{\mathrm{zona}}\text{ (zona luncur)}\\
+A\,\operatorname{sat}_{[-1,1]}(-3E)\,\operatorname{sign}\!\big(\dot\theta_p\cos\theta_p\big) & \text{lainnya}\end{cases} \label{eq:xr}
+\end{equation}
+\begin{itemize}
+\item $\operatorname{sat}(-3E)$ bernilai 1 selama $E<-1/3$ (pemompaan penuh), lalu mengecil linear ke 0 saat $E\to0$. Jika energi berlebih ($E>0$), tandanya berbalik dan cart \emph{mengurangi} energi [1].
+\item Zona luncur: dekat tegak, cart kembali ke tengah dan batang dibiarkan meluncur tanpa dipompa, agar pembalikan arah cart tidak mendorong batang turun lagi sesaat sebelum ditangkap.
+\item $A\le0{,}65X$ menjaga cart di dalam setengah rel aman $X$, dengan sisa ruang untuk overshoot servo dan awal balancing.
+\end{itemize}
+
+\textbf{Langkah 3: servo posisi menjadi percepatan yang diminta} [4]. Target kecepatan $k_p(x_r-x)$ diubah menjadi input model cart satu arah (Bagian~1), lalu menjadi percepatan yang dihasilkan input itu:
+\begin{equation}
+u_1=\operatorname{sat}_{\pm u_{m,\max}}\!\Big(\frac{k_p(x_r-x)}{K}\Big),\qquad a=\frac{Ku_1-v_f}{\tau} \label{eq:servo}
+\end{equation}
+
+\textbf{Langkah 4: input motor pada model dua arah.} Persamaan cart Bagian~1, setelah $\ddot\theta$ dieliminasi dan dibagi $M_p$:
+\begin{equation}
+\big(1-\mu c\cos^2\theta\big)\ddot x=\frac{Ku_m-v}{\tau}+R,\qquad R=\mu\Big(\sin\theta\,\dot\theta^2+\cos\theta\big(b_\theta\dot\theta+\omega^2\sin\theta\big)\Big) \label{eq:dua}
+\end{equation}
+dengan $\mu=ml/M_p$ dan $c=ml/J_p$ (jadi $\mu c=(ml)^2/(M_pJ_p)$, Bagian~4). Gesekan Coulomb ditangani kompensasi deadzone. Agar $\ddot x=a$:
+\begin{equation}
+u_m=\frac{\tau\big(1-\mu c\cos^2\theta\big)a+v_f-\tau R}{K} \label{eq:um}
+\end{equation}
+lalu $u_m$ dijepit ke $\pm u_{m,\max}$ dan diteruskan ke kompensasi deadzone (2.4), seperti balancing. $R$ adalah gaya reaksi batang ke cart per satuan massa. Pada sudut besar, $R$ melawan dorongan motor tepat saat energi sedang dipompa.
+
+%======================================================================
+\section{Parameter swing-up dan cara memilihnya}
+
+\begin{center}
+\begin{tabularx}{\textwidth}{@{}P{2.2cm} P{3.6cm} L@{}}
+\toprule
+Simbol (kode) & Kisi pencarian & Peran \\
+\midrule
+$A$ (\kode{SW\_A}) & $\{0{,}5;\ 0{,}65\}X$ & Amplitudo cart; menentukan energi per ayunan dan sisa rel \\
+$k_p$ (\kode{SW\_KP}) & $\{11;\ 14;\ 17\}$ 1/s & Kekakuan servo posisi; makin besar makin cepat, tetapi duty lebih sering jenuh \\
+$t_\ell$ (\kode{SW\_LEAD}) & $\{80;\ 120;\ 160\}$ ms & Mengimbangi keterlambatan servo \eqref{eq:lead} \\
+$\phi_{\mathrm{tangkap}}$ (\kode{SW\_TANGKAP}) & $\{15^\circ;\ 18^\circ\}$ & Sudut maksimum untuk pindah ke balancing (Bagian~8) \\
+$\phi_{\mathrm{zona}}$ (\kode{SW\_ZONA}) & $\{0^\circ;\ 25^\circ;\ 35^\circ\}$ & Zona luncur \eqref{eq:xr} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\textbf{Pencarian} (\kode{simulasi\_swingup}). Ada 108 kandidat. Setiap kandidat disimulasikan dari menggantung diam pada model nominal dengan C1 dan C2. Kandidat yang gagal di salah satunya langsung dibuang. Kandidat yang lolos diuji pada setiap variasi parameter (\kode{pendulum.variasi}, sama dengan Bagian~5) untuk C1 dan C2, lalu diberi skor jumlah keberhasilan. Kandidat terbaik adalah yang skornya tertinggi. Jika skornya sama, dipilih yang menangkap paling cepat. Kisi ini adalah \textbf{pilihan desain}, diambil dari pencarian 5~Des~2026 pada angka contoh, dan harus dijalankan ulang dengan parameter alat.
+
+\textbf{Syarat ekspor.} \kode{ekspor\_parameter} menulis \kode{SWINGUP = true} hanya jika skor penuh (semua variasi, C1 dan C2) dan swing-up nominal C1 dan C2 berhasil. Jika tidak, firmware hanya mengizinkan balancing dengan angkat manual.
+
+%======================================================================
+\section{Hasil simulasi (parameter contoh, angka karangan)}
+
+\textbf{Parameter terpilih:} $A=45$~mm ($0{,}5X$), $k_p=14$~1/s, $t_\ell=120$~ms, $\phi_{\mathrm{tangkap}}=18^\circ$, $\phi_{\mathrm{zona}}=25^\circ$. Hasilnya berhasil pada 18 dari 18 uji variasi (9 variasi $\times$ C1, C2), dan berhasil juga pada model nominal.
+
+\begin{center}
+\begin{tabularx}{\textwidth}{@{}P{7.2cm} L@{}}
+\toprule
+Besaran (model nominal) & Nilai \\
+\midrule
+Waktu sampai tangkap (C1 dan C2) & 6,26 s, sekitar 11 setengah-ayunan \\
+$|x|$ maksimum selama swing-up & 50,7 mm dari $X=90$ mm \\
+Duty selama swing-up & sering jenuh di $\pm1$ (duty teruji contoh = 1,0) \\
+RMS $\phi$ setelah tangkap (C1 / C2) & $0{,}16^\circ$ / $0{,}14^\circ$ \\
+Energi $E$ pada $t=$ 1; 2; 3; 4 s & $-1{,}85$;\ $-1{,}40$;\ $-0{,}98$;\ $-0{,}66$ \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\textbf{Pengaruh tiap bagian hukum} (satu bagian diubah, yang lain tetap; C1 dan C2 memberi hasil sama):
+\begin{center}
+\begin{tabularx}{\textwidth}{@{}P{6.2cm} P{3.4cm} L@{}}
+\toprule
+Perubahan & Hasil & Arti \\
+\midrule
+Tanpa kompensasi reaksi ($\mu=0$ di \eqref{eq:um}) & gagal dalam 25 s & $E$ sempat melewati 0 (maks 0,094) tetapi batang tidak pernah memenuhi syarat tangkap; suku $R$ diperlukan \\
+Tanpa prediksi fase ($t_\ell=0$) & gagal & keterlambatan servo membuat dorongan salah fase \\
+Tanpa zona luncur ($\phi_{\mathrm{zona}}=0$) & berhasil, 6,27 s & pada angka contoh zona tidak diperlukan; terpilih hanya karena skor sama \\
+$A\times0{,}5$ (22 mm) & gagal & energi per ayunan tidak cukup melawan redaman \\
+$A\times0{,}7$ / $\times0{,}85$ & berhasil, 9,4 s / 6,4 s & amplitudo lebih kecil memperlambat swing-up \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\textbf{Batas duty adalah risiko terbesar.} Dengan parameter terpilih, swing-up contoh \textbf{gagal} jika duty dibatasi 0,47; 0,60; atau 0,70, dan baru berhasil (21,5 s) pada 0,85. Pada angka contoh, $u_c=0{,}36$, sehingga CAP 0,47 hanya menyisakan $u_{m,\max}=0{,}11$. Firmware memulai uji dengan CAP 0,47 dan skala amplitudo 50\% (\kode{ampPersen}). Jadi uji bertahap di alat \emph{diharapkan} belum sampai atas pada tahap awal. Tahap itu dipakai untuk memeriksa arah dan fase, bukan keberhasilan. Pencarian parameter harus dijalankan dengan duty teruji yang sebenarnya akan dipakai.
+
+%======================================================================
+\section{Uji di alat}
+
+\begin{enumerate}
+\item \textbf{Syarat.} \kode{SWINGUP = true} di \kode{parameter.h} (hasil ekspor), dan balancing C1/C2 dengan angkat manual sudah berhasil berulang (Bagian~5--6).
+\item \textbf{Mulai.} Batang menggantung diam minimal 0,3~s dan cart dekat tengah ($|x|<0{,}2X$).
+\item \textbf{Bertahap.} Naikkan skala amplitudo (\kode{ampPersen}) dan CAP sedikit demi sedikit. Pada setiap tahap periksa: (a) arah dorongan awal ke $+x$; (b) $E$ naik setiap setengah-ayunan; (c) $|x|$ tidak mendekati batas prediksi.
+\item \textbf{Catat:} waktu sampai tangkap, jumlah ayunan, $|x|_{\max}$, berapa kali jatuh lalu swing-up lagi, dan alasan berhenti. Kriteria berhasil ditetapkan sebelum mengambil data.
+\end{enumerate}
+
+%======================================================================
+\section{Parameter yang perlu disesuaikan jika alat tidak sesuai simulasi}
+
+\begin{longtable}{@{}P{4.2cm} P{4.0cm} P{7.2cm}@{}}
+\toprule
+Gejala & Parameter yang disesuaikan & Tindakan \\
+\midrule
+\endhead
+Energi tidak naik, atau turun & tanda $\theta$/$x$; $t_\ell$ & Periksa tanda (Bagian~3). Jika tanda benar, fase salah: ubah $t_\ell$ (lihat log $x_r$ vs $\dot\theta\cos\theta$) \\
+Energi naik lambat lalu berhenti di tengah & CAP/duty teruji; $A$; kompensasi $R$ ($\mu$, $c$) & Naikkan CAP bertahap; pastikan $\mu$ dan $c$ dari identifikasi (Bagian~3), karena tanpa $R$ pemompaan gagal \\
+Batang berputar melewati atas & energi berlebih; $\phi_{\mathrm{zona}}$; $\omega$ & Perbesar zona luncur; periksa $\omega$ (energi \eqref{eq:E} dihitung dengan $\omega$); perkecil $A$ \\
+Cart mendekati batas rel & $A$, $k_p$ & Turunkan $A$ (maks $0{,}65X$) atau $k_p$ (overshoot servo); jalankan ulang pencarian dengan $X$ yang sebenarnya \\
+Sampai atas tetapi tidak tertangkap & $\phi_{\mathrm{tangkap}}$, syarat tangkap & Lihat Bagian~8 \\
+Gerak cart tersendat di sekitar $v=0$ & kompensasi deadzone $u_c$, $u_b$, $\rho$ & Bagian~2--3; swing-up memakai kompensasi yang sama \\
+Swing-up berbeda kiri dan kanan & $K_\pm$, $\tau_\pm$, $u_{c,\pm}$ & Model memakai rata-rata (2.6); jika asimetri besar, tambahkan variasi di \kode{pendulum.variasi} \\
+\bottomrule
+\end{longtable}
+Setiap perubahan dilakukan lewat \kode{simulasi\_swingup} (kisi pencarian atau parameter alat), lalu \kode{uji\_ketahanan('<sesi>')} dan \kode{ekspor\_parameter}. Parameter swing-up tidak diubah langsung di \kode{parameter.h}.
+
+%======================================================================
+\section{Peta persamaan ke kode}
+
+\begin{tabularx}{\textwidth}{@{}P{5.2cm} L@{}}
+\toprule
+Persamaan & Kode \\
+\midrule
+\eqref{eq:E} energi & \kode{inti.h} \kode{ukur} (\kode{energi}); \kode{swingup.m} (\kode{E}) \\
+\eqref{eq:lead}--\eqref{eq:xr} prediksi dan target & \kode{inti.h} \kode{swingup}; \kode{swingup.m} \\
+\eqref{eq:servo}--\eqref{eq:um} servo dan model dua arah & \kode{inti.h} \kode{swingup} (\kode{u1}, \kode{a}, \kode{R}, \kode{um}); \kode{swingup.m} \\
+$\mu$, $c$ & \kode{muat\_parameter.m} (\kode{P.mu}, \kode{P.c}); \kode{parameter.h} (\kode{MU}, \kode{C\_KOPLING}) \\
+Pencarian dan skor & \kode{simulasi\_swingup.m} \\
+Kunci \kode{SWINGUP} & \kode{ekspor\_parameter.m} \\
+Pengaruh tiap bagian, batas duty & dihitung untuk dokumen ini (belum menjadi skrip repo) \\
+\bottomrule
+\end{tabularx}
+
+\end{document}

@@ -1,0 +1,254 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=2.2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,array,longtable}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage{fancyhdr}
+
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcommand{\kode}[1]{\texttt{\small #1}}
+\setlist{itemsep=2pt,topsep=3pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\renewcommand{\arraystretch}{1.25}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\small EL4031 Sistem Kendali Multivariabel --- Tugas Besar}
+\rhead{\small Bagian 2: Linearisasi}
+\cfoot{\small \thepage}
+
+\title{\textbf{Bagian 2 --- Linearisasi Model Nonlinear}\\[4pt]
+\large Dokumen 2 dari 8: dari model Lagrange ke model state-space linear dan diskrit}
+\author{Inverted Pendulum EL4031}
+\date{6 Desember 2026}
+
+\begin{document}
+\maketitle
+\thispagestyle{fancy}
+
+Dokumen ini melinearkan model nonlinear Bagian~1 di titik tegak (untuk balancing) dan di titik menggantung (untuk pemeriksaan), lalu mendiskritkannya dengan zero-order hold (ZOH) pada $T_s=10$~ms. Nomor persamaan Bagian~1 ditulis sebagai (1.$n$).
+
+Kode yang memakai hasil ini:
+\begin{itemize}
+\item \kode{matlab/+pendulum/model\_linear.m}: matriks $A$, $B$, $C$ kontinu, matriks diskrit $A_d$, $B_d$;
+\item \kode{matlab/+pendulum/rancang.m}: memanggil \kode{model\_linear} dengan $T_s=0{,}01$~s untuk DLQR dan observer;
+\item \kode{firmware/kendali/inti.h}, fungsi \kode{terapkan}: kompensasi deadzone yang membuat input model linear berlaku di alat.
+\end{itemize}
+
+%======================================================================
+\section{Referensi}
+
+\begin{longtable}{@{}l P{10.3cm} P{4.6cm}@{}}
+\toprule
+No & Referensi & Yang diambil \\
+\midrule
+\endhead
+{[1]} & H.~K.~Khalil, \emph{Nonlinear Systems}, 3rd ed. Prentice Hall, 2002, \S2.3 dan \S4.3. & Linearisasi Jacobian di titik setimbang; kapan hasilnya sah (metode tak langsung Lyapunov) \\
+{[2]} & K.~Ogata, \emph{Modern Control Engineering}, 5th ed. Prentice Hall, 2010, \S3--4. & Linearisasi deret Taylor; model state-space \\
+{[3]} & Control Tutorials for MATLAB and Simulink (CTMS), ``Inverted Pendulum: System Modeling'' dan ``Digital Controller Design,'' University of Michigan, \url{https://ctms.engin.umich.edu/CTMS/}. & Matriks $A$, $B$ untuk input gaya; \kode{c2d} ZOH; pemeriksa angka \\
+{[4]} & G.~F.~Franklin, J.~D.~Powell, M.~L.~Workman, \emph{Digital Control of Dynamic Systems}, 3rd ed. Addison-Wesley, 1998, \S4.3. & Diskritisasi ZOH \\
+{[5]} & C.~F.~Van Loan, ``Computing integrals involving the matrix exponential,'' \emph{IEEE Trans. Automatic Control}, vol.~23, no.~3, pp.~395--404, 1978. & $A_d$, $B_d$ dari satu eksponensial matriks gabungan \\
+{[6]} & R.~Saco, ``Subspace identification of an inverted pendulum on a cart using state variables transformation,'' \emph{IFAC-PapersOnLine}, vol.~52, no.~11, pp.~244--249, 2019. & Bentuk linear dengan penyebut $\gamma=M(I+ml^2)+mI$ \\
+{[7]} & \emph{Penurunan Model Inverted Pendulum Cart} (rev), dokumen derivasi kit lain. & Urutan linearisasi (state $[x,\phi,\dot x,\dot\phi]$) \\
+{[8]} & H.~Olsson, K.~J.~Åström, C.~Canudas de Wit, M.~Gäfvert, P.~Lischinsky, ``Friction models and friction compensation,'' \emph{Eur. J. Control}, vol.~4, no.~3, pp.~176--195, 1998. & Kompensasi gesekan/deadzone sebagai umpan maju \\
+\bottomrule
+\end{longtable}
+
+%======================================================================
+\section{Titik kerja dan state}
+
+Model (1.15)--(1.16) ditulis sebagai sistem orde satu $\dot{\mathbf z}=f(\mathbf z,u)$ dengan $\mathbf z=[x,\ v,\ \theta,\ \dot\theta]^\top$ dan $v=\dot x$. Titik setimbang $(\mathbf z^*,u^*)$ memenuhi $f(\mathbf z^*,u^*)=0$:
+\begin{equation}
+v^*=0,\quad \dot\theta^*=0,\quad u^*=0,\quad \sin\theta^*=0\ \Rightarrow\ \theta^*\in\{0,\ \pi\},\quad x^*\ \text{sembarang} \label{eq:setimbang}
+\end{equation}
+Posisi $x^*$ bebas karena tidak ada gaya yang bergantung pada $x$; untuk balancing dipakai $x^*=x_{\mathrm{ref}}$ (tengah rel).
+
+Untuk titik tegak didefinisikan deviasi sudut
+\begin{equation}
+\phi=\operatorname{wrap}(\theta-\pi)\in(-\pi,\pi],\qquad \dot\phi=\dot\theta \label{eq:phi}
+\end{equation}
+dan state linear proyek
+\begin{equation}
+\mathbf x=\begin{bmatrix}x-x_{\mathrm{ref}} & v & \phi & \dot\phi\end{bmatrix}^\top,\qquad \mathbf y=\begin{bmatrix}x-x_{\mathrm{ref}} & \phi\end{bmatrix}^\top \label{eq:state}
+\end{equation}
+Urutan ini berbeda dari [7] ($[x,\phi,\dot x,\dot\phi]$); matriksnya sama setelah baris dan kolom dipermutasi. Keluaran $\mathbf y$ adalah dua besaran yang diukur encoder.
+
+%======================================================================
+\section{Input model linear: duty setelah kompensasi deadzone}\label{sec:input}
+
+Gaya motor (1.12) berisi $\operatorname{sign}$ dan $\max$, dan gesekan cart berisi $F_k\operatorname{sign}(\dot x)$. Keduanya tidak terdiferensialkan di $u=0$, $\dot x=0$, tepat di titik kerja. Proyek tidak melinearkannya, tetapi \textbf{membatalkannya di firmware} dengan kompensasi gesekan berbasis model [8]. Controller menghitung $u_m$ (input model), lalu \kode{terapkan} mengirim duty
+\begin{equation}
+u=u_m+u_c\big[\rho\,s_v+(1-\rho)\,s_u\big]\;+\;(u_b-u_c)\,s_u\,\big[\,|v|<5\ \text{mm/s}\ \wedge\ u_b>u_c\,\big] \label{eq:kompensasi}
+\end{equation}
+dengan $s_u=\operatorname{sat}(u_m/0{,}03)$ (arah input) dan $s_v=\operatorname{sat}\big((v+0{,}2K u_m)/0{,}02\big)$ (arah gerak, dengan sedikit antisipasi). Dengan kompensasi sempurna, substitusi \eqref{eq:kompensasi} ke (1.11)--(1.12) memberi gaya bersih pada cart
+\begin{equation}
+F_m-F_k\operatorname{sign}(\dot x)=k_u\,u_m-b_{eq}\,v \label{eq:gayalinear}
+\end{equation}
+yang linear di $u_m$ dan $v$. Inilah input model linear. Karena $k_u$, $b_{eq}$ diukur per arah, model linear memakai rata-ratanya:
+\begin{equation}
+k_u=\tfrac12\big(k_{u,+}+k_{u,-}\big),\qquad b_{eq}=\tfrac12\big(b_{eq,+}+b_{eq,-}\big) \label{eq:rata}
+\end{equation}
+Firmware juga menghitung $u_{m,\mathrm{eff}}=u-(\text{tambahan})$ setelah kuantisasi dan saturasi, dan observer (Controller~2) diberi $u_{m,\mathrm{eff}}$, bukan $u_m$.
+
+%======================================================================
+\section{Metode: linearisasi Jacobian}
+
+Ekspansi Taylor orde satu di sekitar $(\mathbf z^*,u^*)$ [1], [2]:
+\begin{equation}
+\dot{\mathbf x}\approx A\,\mathbf x+B\,u_m,\qquad A=\left.\frac{\partial f}{\partial\mathbf z}\right|_{\mathbf z^*,u^*},\quad B=\left.\frac{\partial f}{\partial u_m}\right|_{\mathbf z^*,u^*} \label{eq:jacobian}
+\end{equation}
+
+\textbf{Jalan pintas yang sah.} Model berbentuk $D(\theta)\,\ddot{\mathbf q}=\mathbf h(\mathbf z,u_m)$, sehingga $\ddot{\mathbf q}=D(\theta)^{-1}\mathbf h$. Turunannya terhadap $\theta$:
+\[
+\frac{\partial}{\partial\theta}\big(D^{-1}\mathbf h\big)=\frac{\partial D^{-1}}{\partial\theta}\,\mathbf h+D^{-1}\frac{\partial\mathbf h}{\partial\theta}.
+\]
+Di titik setimbang $\mathbf h(\mathbf z^*,u^*)=0$, jadi suku pertama hilang. Akibatnya cukup \textbf{membekukan} $D(\theta)$ di $\theta^*$ lalu melinearkan $\mathbf h$ saja. Ini memberi hasil yang sama persis dengan Jacobian penuh.
+
+%======================================================================
+\section{Linearisasi di titik tegak}
+
+Dengan $\theta=\pi+\phi$ dan $|\phi|$ kecil:
+\begin{equation}
+\sin\theta=-\sin\phi\approx-\phi,\qquad \cos\theta=-\cos\phi\approx-1 \label{eq:aproks}
+\end{equation}
+Perlakuan tiap suku nonlinear:
+\begin{center}
+\begin{tabularx}{\textwidth}{@{}P{4.4cm} L@{}}
+\toprule
+Suku & Hasil linearisasi \\
+\midrule
+$ml\sin\theta\,\dot\theta^2$ & $-ml\,\phi\,\dot\phi^2$, orde tiga: dibuang \\
+$mgl\sin\theta$ & $-mgl\,\phi$ \\
+$ml\cos\theta$ di $D(\theta)$ & $-ml$ (dibekukan, lihat jalan pintas di atas) \\
+$b_2\dot\theta|\dot\theta|$ & turunannya di $\dot\theta=0$ adalah 0: dibuang \\
+$T_k\tanh(\dot\theta/\omega_s)$ & dibuang (lihat catatan di bawah) \\
+$F_k\operatorname{sign}(\dot x)$, deadzone & dibatalkan firmware, \eqref{eq:gayalinear} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\textbf{Catatan Coulomb poros.} Secara formal $\partial\big[T_k\tanh(\dot\theta/\omega_s)\big]/\partial\dot\theta=T_k/\omega_s$. Namun $\omega_s=0{,}02$~rad/s hanya konstanta penghalus numerik (Bagian~1), sehingga turunan ini akan muncul sebagai redaman viskos semu sebesar $f_p/\omega_s=50f_p$ (dalam 1/s). Ini membuat model linear terlalu teredam. Karena itu suku Coulomb poros \textbf{tidak} dimasukkan ke $A$. Gesekan ini justru membantu kestabilan, sehingga mengabaikannya adalah pilihan yang konservatif.
+
+Persamaan (1.15) setelah perlakuan di atas:
+\begin{align}
+M_p\ddot x-ml\,\ddot\phi&=k_u\,u_m-b_{eq}\,v \label{eq:lin1}\\
+-ml\,\ddot x+J_p\ddot\phi&=mgl\,\phi-b_\theta\dot\phi \label{eq:lin2}
+\end{align}
+Matriks inersia tegak dan inversnya, dengan $\Delta=M_pJ_p-(ml)^2>0$:
+\begin{equation}
+D(\pi)=\begin{bmatrix}M_p&-ml\\-ml&J_p\end{bmatrix},\qquad D(\pi)^{-1}=\frac1\Delta\begin{bmatrix}J_p&ml\\ml&M_p\end{bmatrix} \label{eq:Dinv}
+\end{equation}
+Mengalikan \eqref{eq:Dinv} dengan ruas kanan \eqref{eq:lin1}--\eqref{eq:lin2}:
+\begin{align}
+\ddot x&=\frac{1}{\Delta}\Big[J_p\big(k_uu_m-b_{eq}v\big)+ml\big(mgl\,\phi-b_\theta\dot\phi\big)\Big] \label{eq:xdd}\\
+\ddot\phi&=\frac{1}{\Delta}\Big[ml\big(k_uu_m-b_{eq}v\big)+M_p\big(mgl\,\phi-b_\theta\dot\phi\big)\Big] \label{eq:phidd}
+\end{align}
+Dalam bentuk state-space dengan state \eqref{eq:state}:
+\begin{equation}
+\boxed{\;
+A=\begin{bmatrix}0&1&0&0\\[2pt]0&-\dfrac{J_pb_{eq}}{\Delta}&\dfrac{m^2gl^2}{\Delta}&-\dfrac{ml\,b_\theta}{\Delta}\\[8pt]0&0&0&1\\[2pt]0&-\dfrac{ml\,b_{eq}}{\Delta}&\dfrac{M_p\,mgl}{\Delta}&-\dfrac{M_pb_\theta}{\Delta}\end{bmatrix},\quad
+B=\begin{bmatrix}0\\[2pt]\dfrac{J_pk_u}{\Delta}\\[8pt]0\\[2pt]\dfrac{ml\,k_u}{\Delta}\end{bmatrix},\quad
+C=\begin{bmatrix}1&0&0&0\\0&0&1&0\end{bmatrix},\quad D_u=0\;} \label{eq:AB}
+\end{equation}
+
+\textbf{Arti fisik tanda.} $A_{43}>0$: batang jatuh menjauhi tegak (tidak stabil). Ingat bahwa pusat massa batang berada di $x-l\sin\phi$, sehingga $\phi>0$ berarti ujung atas condong ke $-x$. $B_4>0$: mempercepat cart ke $+x$ membuat batang tertinggal, condong ke $-x$ ($\phi$ naik). Jadi untuk menegakkan batang yang condong ke $-x$ ($\phi>0$), cart harus dikejar ke $-x$, ke bawah titik beratnya (``kejar di bawah titik berat''). $A_{23}>0$: batang yang jatuh ke $-x$ mendorong cart ke $+x$, berlawanan dengan arah jatuhnya.
+
+%======================================================================
+\section{Linearisasi di titik menggantung}
+
+Dengan $\theta$ kecil, $\sin\theta\approx\theta$ dan $\cos\theta\approx1$. $D(0)$ sama dengan $D(\pi)$ kecuali tanda suku kopling, dan $\Delta$ tidak berubah. Hasilnya (\kode{M.A\_gantung}, \kode{M.B\_gantung}, state $[x,v,\theta,\dot\theta]$):
+\begin{equation}
+A_g=\begin{bmatrix}0&1&0&0\\0&-\dfrac{J_pb_{eq}}{\Delta}&\dfrac{m^2gl^2}{\Delta}&\dfrac{ml\,b_\theta}{\Delta}\\[6pt]0&0&0&1\\0&\dfrac{ml\,b_{eq}}{\Delta}&-\dfrac{M_p\,mgl}{\Delta}&-\dfrac{M_pb_\theta}{\Delta}\end{bmatrix},\qquad
+B_g=\begin{bmatrix}0\\ \dfrac{J_pk_u}{\Delta}\\0\\ -\dfrac{ml\,k_u}{\Delta}\end{bmatrix} \label{eq:gantung}
+\end{equation}
+Model ini stabil. Frekuensi alaminya dengan cart bebas, $\sqrt{M_pmgl/\Delta}$, lebih tinggi dari $\omega=\sqrt{mgl/J_p}$ yang diukur dengan cart diklem, karena $M_p/\Delta>1/J_p$. Model menggantung dipakai sebagai pemeriksa identifikasi, bukan untuk merancang controller.
+
+%======================================================================
+\section{Kaitan dengan CTMS dan Saco}\label{sec:ctms}
+
+\begin{itemize}
+\item \textbf{CTMS} [3] memakai input gaya $F$ (N), gesekan cart $b$, dan tanpa redaman poros. Model proyek sama dengan CTMS jika diganti $F\to k_uu_m$, $b\to b_{eq}$, $b_\theta\to0$, $M_p\to M+m$, dan $J_p\to I+ml^2$. Dengan angka CTMS, \kode{model\_linear} menghasilkan $A$, $B$ CTMS dengan selisih $<10^{-4}$.
+\item \textbf{Saco} [6] menulis penyebut $\gamma=M(I+ml^2)+mI$. Untuk $M_p=M+m$ dan $J_p=I+ml^2$: $\Delta=(M+m)(I+ml^2)-m^2l^2=M(I+ml^2)+mI=\gamma$.
+\end{itemize}
+
+%======================================================================
+\section{Diskritisasi ZOH}
+
+Firmware memperbarui duty setiap $T_s=10$~ms dan menahannya konstan di antara sampel. Ini persis asumsi zero-order hold [4]:
+\begin{equation}
+\mathbf x_{k+1}=A_d\mathbf x_k+B_du_{m,k},\qquad A_d=e^{AT_s},\qquad B_d=\int_0^{T_s}e^{A\tau}\,d\tau\;B \label{eq:zoh}
+\end{equation}
+Keduanya dihitung dari satu eksponensial matriks gabungan [5]:
+\begin{equation}
+\exp\!\left(\begin{bmatrix}A&B\\0&0\end{bmatrix}T_s\right)=\begin{bmatrix}A_d&B_d\\0&1\end{bmatrix} \label{eq:vanloan}
+\end{equation}
+Inilah yang dilakukan \kode{model\_linear} (\kode{expm}). \kode{kontrol\_digital.m} memeriksa bahwa hasilnya sama dengan \kode{c2d(sys,Ts,'zoh')} MATLAB (selisih $\approx0$). Pole kontinu $s_i$ dipetakan ke $z_i=e^{s_iT_s}$, sehingga pole tidak stabil $s>0$ menjadi $|z|>1$.
+
+\textbf{Yang tidak termasuk ZOH ideal:}
+\begin{itemize}
+\item tunda komputasi dan aktuator (uji step mengukur \kode{delay\_plus/minus}, beberapa milidetik; Bagian~3);
+\item kuantisasi duty oleh timer (\kode{kuantisasi\_duty.m});
+\item filter EMA pada kecepatan ($\alpha=0{,}5$) di Controller~1.
+\end{itemize}
+Ketiganya tidak masuk $A_d$, $B_d$, tetapi diuji di simulasi nonlinear (\kode{simulasi.m}, \kode{analisis\_observer.m}).
+
+%======================================================================
+\section{Batas berlaku}
+
+\begin{enumerate}
+\item \textbf{Sudut kecil.} Galat relatif aproksimasi \eqref{eq:aproks}: $1-\sin\phi/\phi<1\%$ untuk $|\phi|<14^\circ$, dan $1-\cos\phi<1\%$ untuk $|\phi|<8^\circ$. Bobot Bryson di \kode{rancang.m} memakai $6^\circ$ sebagai deviasi sudut yang diinginkan, di dalam batas ini. Batas sudut untuk berpindah dari swing-up ke balancing dibahas di Bagian~8.
+\item \textbf{Kecepatan sudut kecil.} Suku $ml\,\phi\,\dot\phi^2$ dibuang; suku ini mulai berarti saat swing-up masuk dengan $\dot\phi$ besar.
+\item \textbf{Kompensasi deadzone sempurna.} Jika $u_c$, $u_b$, atau $\rho$ salah, \eqref{eq:gayalinear} tidak berlaku di sekitar $v=0$, tempat cart justru paling sering berada saat balancing.
+\item \textbf{Simetri arah.} Rata-rata \eqref{eq:rata} hanya tepat jika kedua arah tidak jauh berbeda.
+\item \textbf{Rel tak terbatas.} Model linear tidak tahu batas rel; batas ditangani firmware (berhenti di zona aman).
+\end{enumerate}
+
+%======================================================================
+\section{Pemeriksaan yang sudah dilakukan}
+
+\begin{itemize}
+\item Dengan parameter CTMS, $A$ dan $B$ sama dengan CTMS (selisih $<10^{-4}$); $A_d$, $B_d$ sama dengan \kode{c2d}.
+\item Simulator nonlinear dibandingkan model linear dari $\phi_0=0{,}5^\circ$ tanpa gesekan: selisih $0{,}04^\circ$ setelah 0,6~s.
+\item $\Delta=\gamma$ Saco secara aljabar (Subbab~\ref{sec:ctms}).
+\end{itemize}
+
+%======================================================================
+\section{Parameter yang perlu disesuaikan jika alat tidak sesuai simulasi}
+
+\begin{tabularx}{\textwidth}{@{}P{4.3cm} P{4.1cm} L@{}}
+\toprule
+Gejala di alat & Parameter / asumsi yang dicurigai & Tindakan \\
+\midrule
+Batang selalu jatuh ke satu sisi; cart terus berjalan ke satu arah & titik nol sudut: tegak sebenarnya bukan $\theta=\pi$ & Ukur sudut saat batang diam tegak (ditahan tangan), koreksi offset $\phi$; periksa juga rel datar \\
+Cart bergetar kecil di sekitar diam (limit cycle) & $u_c$, $u_b$, $\rho$ di \eqref{eq:kompensasi} & Kompensasi terlalu besar $\Rightarrow$ getar; terlalu kecil $\Rightarrow$ cart terlambat. Ulangi deadzone; coba $\rho$ di kedua ujung selangnya \\
+Respons kiri dan kanan berbeda jelas & rata-rata \eqref{eq:rata} & Bandingkan $k_{u,\pm}$; jika beda besar, gunakan $k_u$ per arah di firmware (gain $K$ dibagi rasio) \\
+Lebih berosilasi dari simulasi, makin buruk jika gain dinaikkan & tunda yang tidak ada di \eqref{eq:zoh}; $T_s$ tidak tepat & Ukur waktu loop di ESP32; tambahkan tunda satu sampel ke model diskrit (state tambahan $u_{k-1}$) dan rancang ulang \\
+Batang bereaksi lebih kuat/lemah terhadap gerak cart & $B_4=ml\,k_u/\Delta$: $k_u$ (tegangan catu), $M_p$ ($J_m/r^2$), $J_p$ & Periksa tegangan catu; uji variasi $M\times1{,}15$; ulangi ayunan untuk $\omega$ \\
+Batang jatuh lebih cepat dari prediksi & $A_{43}=M_pmgl/\Delta$: $m$, $l$, $\omega$ & Ulangi penimbangan dan uji titik seimbang ($l$) \\
+Balancing baik di tengah rel, buruk di dekat ujung & asumsi 5 dan gesekan bergantung posisi & Batasi daerah kerja di tengah rel; perbaiki mekanik rel \\
+\bottomrule
+\end{tabularx}
+
+%======================================================================
+\section{Peta persamaan ke kode}
+
+\begin{tabularx}{\textwidth}{@{}P{5.2cm} L@{}}
+\toprule
+Persamaan & Kode \\
+\midrule
+\eqref{eq:kompensasi} kompensasi deadzone & \kode{firmware/kendali/inti.h}, \kode{terapkan}; padanannya di \kode{simulasi.m} \\
+\eqref{eq:rata} rata-rata arah & \kode{matlab/+pendulum/fisik.m} (\kode{F.ku}, \kode{F.beq}) \\
+\eqref{eq:AB} model tegak & \kode{matlab/+pendulum/model\_linear.m} (\kode{M.A}, \kode{M.B}, \kode{M.C}) \\
+\eqref{eq:gantung} model menggantung & \kode{model\_linear.m} (\kode{M.A\_gantung}, \kode{M.B\_gantung}) \\
+\eqref{eq:zoh}--\eqref{eq:vanloan} ZOH & \kode{model\_linear.m} (\kode{expm}); diperiksa di \kode{kontrol\_digital.m} \\
+\bottomrule
+\end{tabularx}
+
+\end{document}

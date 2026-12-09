@@ -1,0 +1,249 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=2.2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,array,longtable}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage{fancyhdr}
+
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcommand{\kode}[1]{\texttt{\small #1}}
+\setlist{itemsep=2pt,topsep=3pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\renewcommand{\arraystretch}{1.25}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\small EL4031 Sistem Kendali Multivariabel --- Tugas Besar}
+\rhead{\small Bagian 4: Analisis Open Loop}
+\cfoot{\small \thepage}
+
+\title{\textbf{Bagian 4 --- Model Linear Open Loop dan Analisisnya}\\[4pt]
+\large Dokumen 4 dari 8: pole, zero, fungsi alih, controllability, observability, dan uji open loop}
+\author{Inverted Pendulum EL4031}
+\date{6 Desember 2026}
+
+\begin{document}
+\maketitle
+\thispagestyle{fancy}
+
+Dokumen ini menganalisis model linear tegak (2.14) tanpa umpan balik. Tujuannya menjawab empat pertanyaan sebelum merancang controller: seberapa cepat batang jatuh, apa yang membatasi kinerja, apakah sistem dapat dikendalikan dari satu input duty, dan sensor mana yang diperlukan. Semua hasil dinyatakan dalam besaran terukur Bagian~3 ($\omega$, $b$, $c$, $K$, $\tau$, ditambah $\mu$), sehingga langsung bisa dihitung begitu data alat tersedia.
+
+Kode yang terkait:
+\begin{itemize}
+\item \kode{matlab/kontrol\_digital.m}, langkah 1--3: pole kontinu dan diskrit, rank controllability dan observability;
+\item \kode{matlab/analisis\_observer.m}: rank observability dengan satu sensor dan kondisinya;
+\item \kode{matlab/lab\_kendali.m}, menu~3: uji open loop di alat (motor mati, batang dilepas atau diganggu).
+\end{itemize}
+
+%======================================================================
+\section{Referensi}
+
+\begin{longtable}{@{}l P{10.3cm} P{4.6cm}@{}}
+\toprule
+No & Referensi & Yang diambil \\
+\midrule
+\endhead
+{[1]} & K.~Ogata, \emph{Modern Control Engineering}, 5th ed. Prentice Hall, 2010, \S9--10. & Fungsi alih dari state-space; controllability, observability \\
+{[2]} & C.-T.~Chen, \emph{Linear System Theory and Design}, 4th ed. Oxford University Press, 2013, \S6. & Uji Popov--Belevitch--Hautus (PBH) \\
+{[3]} & S.~Skogestad, I.~Postlethwaite, \emph{Multivariable Feedback Control: Analysis and Design}, 2nd ed. Wiley, 2005, \S5.9--5.14 dan \S6. & Batas kinerja akibat pole dan zero RHP; $\|S\|_\infty\ge|z+p|/|z-p|$ \\
+{[4]} & G.~F.~Franklin, J.~D.~Powell, A.~Emami-Naeini, \emph{Feedback Control of Dynamic Systems}, 8th ed. Pearson, 2019, \S2 dan \S6. & Pendulum terbalik sebagai contoh pole tidak stabil dan zero non-minimum phase \\
+{[5]} & K.~J.~Åström, B.~Wittenmark, \emph{Computer-Controlled Systems}, 3rd ed. Prentice Hall, 1997, \S2--3. & Pemetaan pole $z=e^{sT_s}$; controllability setelah sampling; pemilihan $T_s$ \\
+{[6]} & Control Tutorials for MATLAB and Simulink (CTMS), ``Inverted Pendulum: System Analysis'' dan ``Digital Controller Design,'' University of Michigan, \url{https://ctms.engin.umich.edu/CTMS/}. & Pole open loop, respons impuls, \kode{ctrb}/\kode{obsv} \\
+\bottomrule
+\end{longtable}
+
+%======================================================================
+\section{Model dalam besaran terukur}
+
+Matriks (2.14) ditulis ulang dengan besaran Bagian~3. Dengan
+\begin{equation}
+\frac{k_u}{M_p}=\frac K\tau,\quad \frac{b_{eq}}{M_p}=\frac1\tau,\quad \frac{mgl}{J_p}=\omega^2,\quad \frac{b_\theta}{J_p}=b,\quad \frac{ml}{J_p}=c,\quad \mu=\frac{ml}{M_p},\quad \frac{\Delta}{M_pJ_p}=1-c\mu \label{eq:normal}
+\end{equation}
+diperoleh
+\begin{equation}
+A=\frac{1}{1-c\mu}\begin{bmatrix}0&1-c\mu&0&0\\0&-\dfrac1\tau&\mu\omega^2&-\mu b\\0&0&0&1-c\mu\\0&-\dfrac c\tau&\omega^2&-b\end{bmatrix},\qquad
+B=\frac{K/\tau}{1-c\mu}\begin{bmatrix}0\\1\\0\\c\end{bmatrix} \label{eq:Anorm}
+\end{equation}
+$\mu=ml/M_p$ (meter) mengukur seberapa kuat batang mendorong balik cart, dan $c\mu=(ml)^2/(M_pJ_p)<1$ adalah kopling dua arah tanpa dimensi. Dengan $\mu=0$, \eqref{eq:Anorm} menjadi model satu arah yang masih dipakai di \kode{report/main.tex} (cart tidak dipengaruhi batang). Hasil di dokumen ini adalah generalisasinya: setiap rumus kembali ke versi laporan jika $\mu=0$.
+
+%======================================================================
+\section{Pole open loop}\label{sec:pole}
+
+\textbf{Polinomial karakteristik.} Dengan ekspansi kofaktor kolom pertama $\det(sI-A)$ dan \eqref{eq:normal}:
+\begin{equation}
+\det(sI-A)=\frac{s\,D(s)}{1-c\mu},\qquad D(s)=(1-c\mu)s^3+\Big(\frac1\tau+b\Big)s^2+\Big(\frac b\tau-\omega^2\Big)s-\frac{\omega^2}{\tau} \label{eq:charpoly}
+\end{equation}
+Bentuk yang lebih bermakna diperoleh dengan mengelompokkan suku:
+\begin{equation}
+D(s)=s\,Q_f(s)+\frac1\tau\,Q_l(s),\qquad Q_f(s)=(1-c\mu)s^2+bs-\omega^2,\qquad Q_l(s)=s^2+bs-\omega^2 \label{eq:Dsplit}
+\end{equation}
+
+\textbf{Dua kasus batas.}
+\begin{itemize}
+\item Cart terkunci ($\tau\to0$, redaman motor sangat besar): $D\to Q_l/\tau$, sehingga pole batang adalah akar $Q_l$, yaitu
+\begin{equation}
+p_l=\frac{-b+\sqrt{b^2+4\omega^2}}{2}\ \approx\ \omega \label{eq:plock}
+\end{equation}
+Ini adalah pendulum dengan poros tetap.
+\item Cart bebas ($\tau\to\infty$, tanpa redaman): $D\to sQ_f$, sehingga
+\begin{equation}
+p_f=\frac{-b+\sqrt{b^2+4(1-c\mu)\omega^2}}{2(1-c\mu)}\ \approx\ \frac{\omega}{\sqrt{1-c\mu}} \label{eq:pfree}
+\end{equation}
+Batang jatuh lebih cepat karena cart ikut terdorong menjauh.
+\end{itemize}
+
+\textbf{Tepat satu pole tidak stabil, dan letaknya terapit.} Koefisien $D(s)$ bertanda $+,+,\pm,-$, sehingga menurut aturan tanda Descartes $D$ punya \textbf{tepat satu} akar real positif $p$. Lalu, $Q_l(p_l)=0$ dan $Q_f(p_l)=-c\mu\,p_l^2$, sehingga $D(p_l)=-c\mu\,p_l^3<0$. Sebaliknya $Q_f(p_f)=0$ dan $Q_l(p_f)>0$ karena $p_f>p_l$, sehingga $D(p_f)>0$. Jadi
+\begin{equation}
+\boxed{\;p_l\ \le\ p\ \le\ p_f\;} \label{eq:apit}
+\end{equation}
+dengan kesamaan jika $\mu=0$. Pole lainnya: $s=0$ (posisi cart, integrator murni, karena tidak ada gaya yang bergantung pada $x$) dan dua pole stabil (satu dekat $-1/\tau$ dari motor, satu dekat $-p$ dari batang). Semua pole real.
+
+\textbf{Arti fisik.} Di sekitar tegak dan dengan $\dot\phi(0)=0$, mode dominan memberi $\phi(t)\approx\phi_0\cosh(pt)$. Sudut naik $e$ kali setiap $1/p$ detik, dan waktu jatuh dari $\phi_0$ ke $\phi_1$ adalah
+\begin{equation}
+t_{\mathrm{jatuh}}\approx\frac1p\operatorname{arccosh}\frac{\phi_1}{\phi_0} \label{eq:jatuh}
+\end{equation}
+Rumus ini hanya berlaku selama sudut kecil ($|\phi|\lesssim14^\circ$, Bagian~2). Controller harus bereaksi jauh lebih cepat dari $1/p$.
+
+%======================================================================
+\section{Fungsi alih dan zero}\label{sec:tf}
+
+Dari baris kedua persamaan linear (2.10) dalam domain Laplace, $(J_ps^2+b_\theta s-mgl)\Phi=ml\,s^2X$, sehingga hubungan cart--batang tidak bergantung pada motor:
+\begin{equation}
+\frac{\Phi(s)}{X(s)}=\frac{c\,s^2}{Q_l(s)} \label{eq:phix}
+\end{equation}
+Substitusi ke baris pertama dan normalisasi \eqref{eq:normal} memberi dua fungsi alih dari input $u_m$:
+\begin{equation}
+G_x(s)=\frac{X(s)}{U_m(s)}=\frac{(K/\tau)\,Q_l(s)}{s\,D(s)},\qquad
+G_\phi(s)=\frac{\Phi(s)}{U_m(s)}=\frac{(K/\tau)\,c\,s}{D(s)} \label{eq:tf}
+\end{equation}
+
+\textbf{Zero.}
+\begin{itemize}
+\item $G_x$ punya zero di akar $Q_l$: satu di $s=-p_l-b$ (stabil) dan satu \textbf{zero tidak stabil} di $z=p_l>0$. Posisi cart adalah keluaran \emph{non-minimum phase} [3], [4]: agar cart berpindah ke $+x$ dengan batang tetap tegak, cart harus lebih dulu bergerak ke $-x$ supaya batang condong ke $+x$, baru kemudian mengejarnya.
+\item $G_\phi$ punya zero di $s=0$ yang meniadakan integrator posisi. Sudut batang tidak peduli di mana cart berada, hanya pada percepatannya; penguatan DC $G_\phi(0)=0$.
+\end{itemize}
+Penyebut kedua fungsi alih sama, sehingga satu input menggerakkan dua keluaran dengan dinamika yang sama. Inilah alasan sistem diperlakukan sebagai SIMO (satu input, dua keluaran).
+
+%======================================================================
+\section{Batas kinerja: kenapa sudut harus diukur}\label{sec:batas}
+
+Untuk sistem SISO dengan satu pole RHP $p$ dan satu zero RHP $z$, setiap controller stabil memenuhi [3, \S5.14]
+\begin{equation}
+\|S\|_\infty\ \ge\ \frac{|z+p|}{|z-p|} \label{eq:Sbound}
+\end{equation}
+dengan $S$ fungsi sensitivitas. Jika hanya posisi cart yang diumpanbalikkan, $z=p_l$ dan menurut \eqref{eq:apit} $p$ hanya sedikit lebih besar dari $p_l$, sehingga batas \eqref{eq:Sbound} sangat besar. Pada parameter contoh (Subbab~\ref{sec:contoh}) batas itu sekitar 73: gangguan di sekitar frekuensi kritis akan diperkuat puluhan kali, sehingga pengendalian dari $x$ saja secara praktis tidak mungkin. Untuk $\mu=0$, $z=p$ tepat dan batasnya tak hingga.
+
+Dengan $\phi$ ikut diukur, keluaran $G_\phi$ tidak punya zero RHP, sehingga batas ini tidak berlaku pada loop sudut. Pole RHP masih menuntut loop sudut cukup cepat: bandwidth sekitar $\omega_B>2p$ [3, \S5.9]. Karena itu desain di Bagian~5 dan~6 selalu memakai kedua encoder.
+
+%======================================================================
+\section{Controllability}
+
+\textbf{Uji rank.} $\mathcal C=[B\ \ AB\ \ A^2B\ \ A^3B]$ harus berrank 4. Bukti analitis yang lebih informatif memakai fungsi alih: $(A,B)$ controllable jika dan hanya jika tidak ada akar penyebut $sD(s)$ yang juga menjadi akar \emph{semua} pembilang $(sI-A)^{-1}B$, yaitu $Q_l$, $sQ_l$, $cs^2$, dan $cs^3$ [2].
+\begin{itemize}
+\item $s=0$: $Q_l(0)=-\omega^2\ne0$, jadi tidak ada pembatalan.
+\item Akar $D$: jika $Q_l(s_0)=0$, maka $D(s_0)=s_0Q_f(s_0)=-c\mu\,s_0^3\ne0$. Jadi akar $D$ bukan akar $Q_l$.
+\end{itemize}
+Kesimpulan: sistem controllable jika $K/\tau\ne0$, $\omega\ne0$, dan $c\ne0$. Jika $c=0$ (batang tidak merasakan cart), pembilang sudut hilang dan pole batang tidak bisa digerakkan. Tanda $c$ diperiksa di Bagian~3 justru karena syarat ini.
+
+%======================================================================
+\section{Observability}\label{sec:obs}
+
+Dengan uji PBH [2]: mode dengan nilai eigen $\lambda$ dan vektor eigen kanan $v$ tidak teramati jika $Cv=0$.
+
+\begin{itemize}
+\item \textbf{Kedua encoder} ($C$ dua baris): $v_1=v_3=0$ memaksa $v_2=\lambda v_1=0$ dan $v_4=\lambda v_3=0$. Jadi rank 4.
+\item \textbf{Sudut saja} ($C=[0\ 0\ 1\ 0]$): $v_3=0\Rightarrow v_4=0$, lalu baris keempat memberi $v_2=0$ (jika $\tau$ terhingga), dan baris pertama memberi $\lambda v_1=0$. Mode $\lambda=0$ dengan $v=[1,0,0,0]^\top$ tidak teramati: posisi absolut cart tidak memengaruhi batang. Rank 3.
+\item \textbf{Posisi saja} ($C=[1\ 0\ 0\ 0]$): $v_1=0\Rightarrow v_2=0$, dan baris kedua menyisakan $\mu(\omega^2v_3-bv_4)=0$. Untuk $\mu\neq0$ ini hanya bisa dipenuhi bersama baris keempat pada kombinasi parameter khusus, jadi rank 4 secara generik. Namun informasi batang hanya sampai ke $x$ lewat reaksi yang sebanding dengan $\mu$, sehingga matriks observability-nya \textbf{hampir singular} (contoh: bilangan kondisi $\approx7\times10^3$). Untuk $\mu=0$ rank turun menjadi 2.
+\end{itemize}
+Kesimpulan praktis: observer (Controller~2) memakai kedua encoder; sudut saja tidak cukup untuk menjaga cart di tengah rel, dan posisi saja terlalu peka terhadap noise.
+
+%======================================================================
+\section{Model diskrit open loop}
+
+Dengan ZOH $T_s=10$~ms (2.16), setiap pole kontinu $s_i$ menjadi $z_i=e^{s_iT_s}$ [5]:
+\begin{equation}
+z_p=e^{pT_s}>1,\qquad z=1\ \text{(posisi)},\qquad 0<z_{1,2}<1 \label{eq:zpole}
+\end{equation}
+Karena semua pole kontinu real, tidak ada dua pole yang berselisih $j2\pi k/T_s$, sehingga sampling tidak menghilangkan controllability atau observability [5]. Besaran $pT_s$ menunjukkan seberapa banyak sudut tumbuh dalam satu periode tanpa koreksi, yaitu sebesar faktor $e^{pT_s}$. Agar zero-order hold dan tunda satu sampel tidak dominan, $pT_s$ harus jauh di bawah 1 (contoh: $pT_s\approx0{,}07$).
+
+%======================================================================
+\section{Linearisasi menggantung sebagai pemeriksa}
+
+Untuk model menggantung (2.15), tanda $\omega^2$ dan $c$ berbalik, sehingga semua pole berada di kiri atau di nol. Pole batang menjadi pasangan kompleks dengan frekuensi antara $\omega$ (cart terkunci) dan $\omega/\sqrt{1-c\mu}$ (cart bebas); ini dua kasus batas yang sama seperti di Subbab~\ref{sec:pole}. Uji open loop dengan motor mati mendekati kasus cart bebas yang teredam gesekan coast ($b_x$), sehingga frekuensi ayunan saat cart dibiarkan bebas \textbf{lebih tinggi} dari $\omega$ yang diukur dengan cart direm. Selisih ini adalah pemeriksa langsung untuk $c\mu$.
+
+%======================================================================
+\section{Uji open loop di alat}
+
+\kode{lab\_kendali} menu~3 merekam kedua encoder tanpa controller, dengan \textbf{daya motor mati}:
+\begin{enumerate}
+\item \textbf{Batang dilepas dekat tegak.} Batang ditahan tegak, lalu dilepas tanpa didorong. Laju jatuh di daerah $|\phi|<14^\circ$ dibandingkan dengan \eqref{eq:jatuh}. Karena motor mati, laju yang terukur harus berada di antara $p_l$ (cart tertahan gesekan statik) dan $p_f$ (cart bebas).
+\item \textbf{Batang menggantung diganggu.} Frekuensi ayunan dengan cart bebas dibandingkan dengan selang $[\omega,\ \omega/\sqrt{1-c\mu}]$.
+\item \textbf{Respons cart terhadap duty tetap} sudah diukur dengan uji step di Bagian~3 (open loop, tanpa umpan balik).
+\end{enumerate}
+Ketiganya memeriksa model sebelum ada controller. Hasilnya masuk ke subbab \emph{Open-Loop Response} di laporan.
+
+%======================================================================
+\section{Contoh angka (mode contoh, angka karangan)}\label{sec:contoh}
+
+Untuk memeriksa rumus di atas, \kode{model\_linear} dijalankan dengan \kode{muat\_parameter('contoh')}, yaitu parameter karangan bawaan kode. Angka ini \textbf{bukan} hasil ukur alat dan hanya menunjukkan bahwa rumus dan MATLAB cocok.
+
+\begin{center}
+\begin{tabularx}{\textwidth}{@{}P{6.2cm} L@{}}
+\toprule
+Besaran & Nilai (contoh) \\
+\midrule
+$c\mu$ & 0,215 \\
+Pole \kode{eig(A)} & $-26{,}0$;\ $-6{,}26$;\ $0$;\ $+6{,}62$ (1/s) \\
+Akar $sD(s)$ dari \eqref{eq:charpoly} & sama, hingga 6 digit \\
+$p_l$, $p$, $p_f$ & 6,44 $\le$ 6,62 $\le$ 7,26 (1/s), sesuai \eqref{eq:apit} \\
+Zero $G_x$; zero $G_\phi$ & $+6{,}44$ dan $-6{,}56$; $0$ \\
+Selisih \eqref{eq:tf} dengan \kode{tf(ss(A,B,C,0))} & $<10^{-15}$ \\
+rank ctrb; obsv ($x,\phi$); obsv ($x$); obsv ($\phi$) & 4; 4; 4 (kondisi $6{,}7\times10^3$); 3 \\
+Batas \eqref{eq:Sbound} untuk umpan balik $x$ saja & 73 \\
+$pT_s$; $|z_p|$ & 0,066; 1,068 \\
+Pole menggantung (motor menyala) & $-0{,}28\pm6{,}55j$, di antara $\omega=6{,}50$ dan $\omega/\sqrt{1-c\mu}=7{,}34$ \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+%======================================================================
+\section{Parameter yang perlu disesuaikan jika alat tidak sesuai simulasi}
+
+\begin{longtable}{@{}P{4.2cm} P{4.0cm} P{7.2cm}@{}}
+\toprule
+Gejala & Parameter yang dicurigai & Tindakan \\
+\midrule
+\endhead
+Batang jatuh lebih cepat dari \eqref{eq:jatuh} & $\omega$ terlalu kecil, atau $c\mu$ (yaitu $m$, $l$, $M_p$) & Ulangi ayunan; ulangi timbang dan uji titik seimbang; ingat bahwa $J_m/r^2$ yang tidak dihitung membuat $M_p$ terlalu kecil dan $c\mu$ terlalu besar \\
+Laju jatuh di luar selang $[p_l,p_f]$ & model kopling salah, atau batang tidak dilepas dari diam & Ulangi uji lepas; buang data di atas $14^\circ$; periksa titik nol sudut \\
+Frekuensi ayunan dengan cart bebas $\le\omega$ & $\mu$ atau tanda kopling & Ulangi uji tanda (Bagian~3); periksa apakah cart benar-benar bebas \\
+Controller yang stabil di simulasi berosilasi di alat & $p\,T_s$ terlalu besar ditambah tunda & Ukur waktu loop ESP32; masukkan tunda satu sampel ke model diskrit; jangan menaikkan gain tanpa memeriksa margin \\
+Cart menjauh perlahan walaupun batang tegak & mode $s=0$ (posisi) hanya teramati dari encoder cart & Periksa encoder cart dan count yang hilang (Bagian~3); observer harus memakai $x$ \\
+Observer dengan satu encoder tidak konvergen & observability (Subbab~\ref{sec:obs}) & Pakai kedua encoder; jangan mengandalkan observability posisi-saja yang hampir singular \\
+\bottomrule
+\end{longtable}
+
+%======================================================================
+\section{Peta persamaan ke kode}
+
+\begin{tabularx}{\textwidth}{@{}P{5.2cm} L@{}}
+\toprule
+Persamaan / analisis & Kode \\
+\midrule
+\eqref{eq:Anorm} matriks & \kode{matlab/+pendulum/model\_linear.m} \\
+\eqref{eq:charpoly}--\eqref{eq:apit} pole & \kode{kontrol\_digital.m} langkah 1 (\kode{eig(Mdl.A)}) \\
+\eqref{eq:tf} fungsi alih & \kode{tf(ss(A,B,C,0))} (diperiksa terhadap rumus, Subbab~\ref{sec:contoh}) \\
+Controllability, observability & \kode{kontrol\_digital.m} langkah 3; \kode{analisis\_observer.m} (rank per sensor) \\
+\eqref{eq:zpole} pole diskrit & \kode{kontrol\_digital.m} langkah 2 \\
+Uji open loop & \kode{lab\_kendali.m} menu~3 (\kode{menu\_open}); pembandingan dengan \eqref{eq:jatuh} belum otomatis \\
+\bottomrule
+\end{tabularx}
+
+\end{document}

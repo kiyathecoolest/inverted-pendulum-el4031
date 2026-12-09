@@ -1,0 +1,281 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=2.2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,array,longtable}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage{fancyhdr}
+
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcommand{\kode}[1]{\texttt{\small #1}}
+\setlist{itemsep=2pt,topsep=3pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\renewcommand{\arraystretch}{1.25}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\small EL4031 Sistem Kendali Multivariabel --- Tugas Besar}
+\rhead{\small Bagian 6: Controller 2 (observer)}
+\cfoot{\small \thepage}
+
+\title{\textbf{Bagian 6 --- Controller~2: Umpan Balik State dengan Observer}\\[4pt]
+\large Dokumen 6 dari 8: observer prediksi, desain $L$, separation principle, dan perbandingan dengan C1}
+\author{Inverted Pendulum EL4031}
+\date{6 Desember 2026}
+
+\begin{document}
+\maketitle
+\thispagestyle{fancy}
+
+Controller~2 (C2) memakai gain DLQR $K$ yang sama dengan C1 (Bagian~5). Bedanya hanya pada asal kecepatan. C1 menurunkan encoder lalu menghaluskannya dengan EMA. C2 menjalankan \emph{observer}, yaitu salinan model linear di dalam ESP32 yang dikoreksi terus oleh pengukuran $x$ dan $\phi$. Karena $K$ sama, selisih kinerja C1 dan C2 di alat bisa dikaitkan langsung dengan estimator.
+
+\textbf{Status hasil (6 Des 2026).} Seperti Bagian~5, C2 \textbf{belum diuji di alat}. Semua angka hasil di dokumen ini berasal dari \kode{muat\_parameter('contoh')}, yaitu parameter karangan, sehingga hanya menunjukkan bahwa metode dan kode bekerja. Angka itu dihasilkan oleh \kode{analisis\_observer('contoh')} dan \kode{uji\_ketahanan('contoh')}. Margin dan toleransi tunda dihitung terpisah untuk dokumen ini.
+
+Kode yang terkait:
+\begin{itemize}
+\item \kode{matlab/+pendulum/rancang\_observer.m}: gain observer $L$ (metode pole atau Kalman);
+\item \kode{matlab/+pendulum/matriks\_loop.m}: matriks loop tertutup C2 orde 8 (\kode{A2}, \kode{A2e});
+\item \kode{matlab/analisis\_observer.m}: rank, pole, separation principle, error estimasi, kompromi kecepatan observer;
+\item \kode{firmware/kendali/inti.h}: \kode{isiObserver}, \kode{balancing} (pembaruan observer), \kode{terapkan} (\kode{umEff}).
+\end{itemize}
+
+%======================================================================
+\section{Referensi}
+
+\begin{longtable}{@{}l P{10.3cm} P{4.6cm}@{}}
+\toprule
+No & Referensi & Yang diambil \\
+\midrule
+\endhead
+{[1]} & D.~G.~Luenberger, ``An introduction to observers,'' \emph{IEEE Trans. Automatic Control}, vol.~16, no.~6, pp.~596--602, 1971. & Struktur observer, dinamika error \\
+{[2]} & G.~F.~Franklin, J.~D.~Powell, M.~L.~Workman, \emph{Digital Control of Dynamic Systems}, 3rd ed. Addison-Wesley, 1998, \S8.2--8.3. & Observer prediksi vs current, separation principle diskrit \\
+{[3]} & K.~Ogata, \emph{Discrete-Time Control Systems}, 2nd ed. Prentice Hall, 1995, \S6.5--6.7. & Observability diskrit, penempatan pole observer \\
+{[4]} & B.~D.~O.~Anderson, J.~B.~Moore, \emph{Optimal Filtering}. Prentice Hall, 1979, \S3--4. & Kalman tunak (\kode{dlqe}), noise kuantisasi sebagai noise ukur \\
+{[5]} & J.~C.~Doyle, ``Guaranteed margins for LQG regulators,'' \emph{IEEE Trans. Automatic Control}, vol.~23, no.~4, pp.~756--757, 1978. & Observer menghilangkan jaminan margin LQR \\
+{[6]} & B.~Widrow, I.~Kollár, \emph{Quantization Noise}. Cambridge Univ. Press, 2008, \S4. & Varians kuantisasi $q^2/12$ \\
+{[7]} & Materi kuliah EL4031, minggu 7a dan 13 (dirujuk di komentar \kode{rancang\_observer.m}). & Aturan praktis pole observer 2--4$\times$ pole controller \\
+\bottomrule
+\end{longtable}
+
+%======================================================================
+\section{Kenapa observer}
+
+Bagian~5 menunjukkan dua kelemahan kecepatan dari turunan encoder:
+\begin{enumerate}
+\item \textbf{Tunda.} Turunan mundur ditambah EMA menunda sekitar $1{,}5\,T_s$, sehingga margin fase turun dari $82^\circ$ (umpan balik ideal) ke $62^\circ$.
+\item \textbf{Noise kuantisasi.} Perubahan satu count sudut menjadi lonjakan kecepatan $\alpha k_\theta/T_s$, dan lonjakan itu masuk ke duty lewat $k_4$.
+\end{enumerate}
+Observer tidak menurunkan sinyal. Kecepatan diperoleh dari model, yang tahu bahwa $\dot\phi$ adalah integral dari percepatan akibat gravitasi dan input. Pengukuran hanya dipakai untuk mengoreksi model. Hasilnya adalah estimasi kecepatan yang lebih halus, \emph{asalkan} modelnya cukup benar. Itulah harga yang dibayar: C2 bergantung pada $A_d$, $B_d$, dan kompensasi deadzone, sedangkan C1 tidak.
+
+\textbf{Syarat: observability} [3]. Dengan $C=\begin{bmatrix}1&0&0&0\\0&0&1&0\end{bmatrix}$ (Bagian~4):
+\begin{center}
+\begin{tabular}{@{}l c l@{}}
+\toprule
+Pengukuran & rank $\mathcal O$ & Arti \\
+\midrule
+$x$ dan $\phi$ & 4/4 & observer bisa dibuat; $\operatorname{cond}(\mathcal O)=204$ \\
+$x$ saja & 4/4 & secara teori bisa, tetapi peka noise (Bagian~4) \\
+$\phi$ saja & 3/4 & posisi cart tidak terlihat; observer tidak bisa dibuat \\
+\bottomrule
+\end{tabular}
+\end{center}
+Kedua encoder harus dipakai.
+
+%======================================================================
+\section{Persamaan observer}
+
+\textbf{Observer prediksi} [1], [2]. Pada sampel $k$, $\hat{\mathbf x}_k$ adalah estimasi $\mathbf x_k$ yang dihitung dari pengukuran sampai $k-1$:
+\begin{equation}
+\hat{\mathbf x}_{k+1}=A_d\hat{\mathbf x}_k+B_d\,u_{m,\mathrm{eff},k}+L\big(\mathbf y_k-C\hat{\mathbf x}_k\big),\qquad \mathbf y_k=\begin{bmatrix}x_k\\ \phi_k\end{bmatrix} \label{eq:obs}
+\end{equation}
+\begin{equation}
+u_{m,k}=-K\hat{\mathbf x}_k \label{eq:c2}
+\end{equation}
+\begin{itemize}
+\item $u_{m,\mathrm{eff}}$ adalah input model yang \emph{benar-benar} sampai ke plant setelah saturasi $\pm u_{m,\max}$, kompensasi deadzone (2.4), pembulatan ke tingkat timer, dan CAP. Nilai ini adalah duty akhir dikurangi kompensasi. Saat cart masih tertahan gesekan statis ($|v|<5$~mm/s dan $|{\rm duty}|<u_b$), $u_{m,\mathrm{eff}}=0$. Memakai $u_m$ sebelum pembatasan akan membuat observer ``mengira'' motor mendorong lebih keras dari kenyataan.
+\item \textbf{Inisialisasi.} Tepat sebelum balancing dimulai (angkat manual atau tangkap dari swing-up), $\hat{\mathbf x}=[x,\ v_f,\ \phi,\ \dot\phi_f]$ dari pengukuran dan EMA (\kode{isiObserver}).
+\item Observer juga dijalankan saat C1 aktif, tetapi hanya untuk log. Dengan begitu estimasi observer dan EMA bisa dibandingkan dari percobaan yang sama.
+\end{itemize}
+
+\textbf{Dinamika error.} Dengan $\mathbf e_k=\mathbf x_k-\hat{\mathbf x}_k$ dan plant (2.16) yang menerima $u_{m,\mathrm{eff}}$ yang sama:
+\begin{equation}
+\mathbf e_{k+1}=\big(A_d-LC\big)\mathbf e_k \label{eq:err}
+\end{equation}
+Error menuju nol jika semua $|\operatorname{eig}(A_d-LC)|<1$, terlepas dari $K$. Jika plant sebenarnya berbeda dari model, misalnya mendapat input $u_{m,\mathrm{eff}}+d$ karena kompensasi deadzone kurang tepat, maka $\mathbf e_{k+1}=(A_d-LC)\mathbf e_k+B_dd_k$. Gangguan konstan $d$ meninggalkan bias tetap $(I-A_d+LC)^{-1}B_dd$, terutama pada estimasi kecepatan, karena observer ini tidak punya integrator.
+
+\textbf{Prediksi vs current.} Pada \eqref{eq:obs}--\eqref{eq:c2}, $u_{m,k}$ memakai $\hat{\mathbf x}_k$, yang belum memuat $\mathbf y_k$. Jadi C2 bereaksi terhadap pengukuran terbaru satu sampel lebih lambat daripada C1. Imbalannya, duty bisa dihitung langsung dari $\hat{\mathbf x}_k$ yang sudah siap, dan pembaruan observer dilakukan setelah duty ditentukan, sehingga tunda komputasi tidak menumpuk. Observer \emph{current} [2] memakai $\mathbf y_k$ langsung, tetapi menambah tunda hitung di antara baca encoder dan tulis duty. Pilihan ini bisa ditinjau ulang jika margin C2 di alat terlalu kecil.
+
+%======================================================================
+\section{Desain gain observer $L$}
+
+$L$ berukuran $4\times2$, sehingga tidak bisa memakai \kode{acker}, yang hanya berlaku untuk satu output. Kode menyediakan dua metode.
+
+\textbf{Metode bawaan: penempatan pole} (\kode{metode = 'pole'}). Pole observer dibuat lebih cepat dari pole controller [7]:
+\begin{equation}
+s_{\mathrm{obs}}=-\min\!\big(\kappa\,|{\rm Re}\,s_c|_{\max},\ s_{\mathrm{batas}}\big)\cdot[1;\ 1{,}1;\ 1{,}2;\ 1{,}3],\qquad z_{\mathrm{obs}}=e^{s_{\mathrm{obs}}T_s} \label{eq:pole}
+\end{equation}
+dengan $\kappa=2$ (\kode{kali}), $|{\rm Re}\,s_c|_{\max}$ pole controller tercepat (\kode{acuan = 'tercepat'}), dan $s_{\mathrm{batas}}=60$~rad/s (\kode{batas}). Faktor sebar $[1\ \ldots\ 1{,}3]$ mencegah pole kembar. $L$ dihitung dengan \kode{place} pada sistem dual: $L=\texttt{place}(A_d^\top,C^\top,z_{\mathrm{obs}})^\top$. Semua angka $\kappa$, acuan, batas, dan sebar adalah \textbf{pilihan desain}.
+
+Pada parameter contoh, pole tercepat controller adalah $-59{,}1$~rad/s, sehingga $\kappa\cdot59{,}1=118$ terpotong menjadi 60~rad/s. Pole observer menjadi $-60,\,-66,\,-72,\,-78$~rad/s ($|z|=0{,}55\ldots0{,}46$). Dalam kasus ini \textbf{yang menentukan adalah batas}, bukan $\kappa$: $\kappa=1,2,3,4$ memberi $L$ hampir sama. Batas ini dipasang karena pole observer yang terlalu cepat meneruskan noise kuantisasi hampir tanpa redaman.
+
+\textbf{Alternatif: Kalman tunak} (\kode{metode = 'kalman'}) [4]. Noise ukur dianggap kuantisasi seragam [6], dan ketidakpastian input (deadzone, gesekan) masuk lewat $B_d$:
+\begin{equation}
+R_v=\operatorname{diag}\!\big(k_x^2,\ k_\theta^2\big)\Big(\tfrac1{12}+\tfrac{n^2}{3}\Big),\qquad Q_w=\sigma_u^2,\qquad L=A_dM,\quad M=\texttt{dlqe}(A_d,B_d,C,Q_w,R_v) \label{eq:kalman}
+\end{equation}
+dengan $k_x$, $k_\theta$ skala encoder (m/count, rad/count), $n$ noise baca tambahan dalam count (bawaan 0), dan $\sigma_u=0{,}05$ (pilihan desain). Faktor $A_d$ mengubah gain bentuk current dari \kode{dlqe} menjadi bentuk prediksi \eqref{eq:obs}.
+
+%======================================================================
+\section{Analisis kestabilan}
+
+\textbf{1. Separation principle} [2]. Gabungan plant dan observer, dengan state $[\mathbf x_k;\ \hat{\mathbf x}_k]$, adalah sistem orde 8:
+\begin{equation}
+A_{C2}=\begin{bmatrix}A_d&-B_dK\\ LC&A_d-B_dK-LC\end{bmatrix}
+\ \xrightarrow{\ [\mathbf x;\ \mathbf e]\ }\
+A_{C2,e}=\begin{bmatrix}A_d-B_dK&B_dK\\ 0&A_d-LC\end{bmatrix} \label{eq:sep}
+\end{equation}
+$A_{C2,e}$ segitiga atas blok, sehingga $\operatorname{eig}(A_{C2})=\operatorname{eig}(A_d-B_dK)\cup\operatorname{eig}(A_d-LC)$. Karena itu $K$ dan $L$ bisa dirancang terpisah. Ini berlaku hanya untuk model linear yang tepat dan input $u_{m,\mathrm{eff}}=u_m$, tanpa saturasi.
+
+\textbf{2. Margin.} Loop diputus di input plant: controller C2 dari $\mathbf y$ ke $u_m$ adalah
+\begin{equation}
+C_2(z)=-K\big(zI-A_d+B_dK+LC\big)^{-1}L,\qquad L_2(z)=-C_2(z)\,G(z) \label{eq:C2z}
+\end{equation}
+Jaminan margin LQR tidak berlaku lagi setelah ada observer [5], sehingga margin harus dihitung.
+
+\begin{center}
+\begin{tabularx}{\textwidth}{@{}P{6.6cm} L L@{}}
+\toprule
+Hasil (parameter contoh, \textbf{angka karangan}) & C2 & C1 (Bagian~5) \\
+\midrule
+Pole observer $A_d-LC$ (1/s) & $-60;\ -66;\ -72;\ -78$ & --- \\
+$\max|\operatorname{eig}|$ loop orde 8 & 0,962 & 0,969 \\
+Selisih $\operatorname{eig}(A_{C2})$ vs gabungan \eqref{eq:sep} & $2{,}3\times10^{-13}$ & --- \\
+Blok kiri bawah $A_{C2,e}$ & $3{,}6\times10^{-15}$ (harus 0) & --- \\
+$\lambda_{\min}(S)$, $A^\top SA-S=-I$ & 1,0 & 1,0 \\
+Margin gain (bawah; atas) & 0,35; 2,81 & 0,34; 4,95 \\
+Margin fase; crossover & $52^\circ$; 24~rad/s & $62^\circ$; 35~rad/s \\
+Stabil dengan tunda 0--3 sampel & ya ($\max|z|$ 0,962--0,977) & ya (sampai 0,997) \\
+Error estimasi $<2\%$ dari puncak, $\hat{\mathbf x}_0=0$, $\phi_0=5^\circ$ & 13 sampel (130 ms) & --- \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Pada parameter contoh, C2 punya margin gain atas dan margin fase \textbf{lebih kecil} daripada C1. Penyebabnya adalah observer prediksi yang memakai informasi satu sampel lebih lama, ditambah dinamika observer itu sendiri. Sebaliknya, C2 lebih tahan terhadap tunda tambahan ($\max|z|=0{,}977$ pada 3 sampel, dibanding 0,997 untuk C1).
+
+%======================================================================
+\section{Noise dan estimasi kecepatan}
+
+Simulasi nonlinear dengan noise baca $\pm1$ count (\kode{analisis\_observer} bagian~6; \kode{simulasi}, $t>1$~s):
+
+\begin{center}
+\begin{tabularx}{\textwidth}{@{}P{8.2cm} L L@{}}
+\toprule
+Besaran (parameter contoh) & C2 (observer) & C1 (EMA) \\
+\midrule
+RMS error estimasi $v$ (fase tunak) & 7,5 mm/s & 22,5 mm/s \\
+RMS error estimasi $\dot\phi$ (fase tunak) & 3,0 °/s & 5,9 °/s \\
+RMS $\phi$ loop tertutup & $0{,}072^\circ$ & $0{,}133^\circ$ \\
+RMS $x$ loop tertutup & 0,86 mm & 1,06 mm \\
+RMS duty (termasuk kompensasi deadzone) & 0,38 & 0,46 \\
+Puncak duty dari lompatan 1 count $\phi$ & 0,11 & 0,17 \\
+$|C_\phi|$ pada frekuensi Nyquist & 79 & 136 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Observer menghasilkan estimasi kecepatan sekitar 2--3 kali lebih akurat, dan gain frekuensi tingginya terhadap $\phi$ hampir separuh C1. Tetapi RMS duty keduanya masih besar. Sebagian besar berasal dari kompensasi deadzone yang berganti tanda saat cart hampir diam (Bagian~2), bukan dari $K$. Tanpa noise, RMS duty tunak kedua controller adalah nol.
+
+\textbf{Kompromi kecepatan observer} (\kode{analisis\_observer} bagian~7, pole $=\kappa\times$ pole \emph{dominan} C1 $3{,}83$~rad/s, tanpa batas, noise $\pm1$ count):
+\begin{center}
+\begin{tabular}{@{}l c c c c c@{}}
+\toprule
+Observer & $|z|_{\max}$ & Konvergen (ms) & RMS $e_{\dot\phi}$ (°/s) & Pulih (rad/s) & RMS duty \\
+\midrule
+dipakai (batas 60 rad/s) & 0,549 & 130 & 3,53 & 0,8 & 0,38 \\
+$\kappa=2$ & 0,926 & 910 & 0,21 & 0,4 & 0,12 \\
+$\kappa=4$ & 0,858 & 560 & 0,27 & 0,6 & 0,14 \\
+$\kappa=6$ & 0,795 & 370 & 0,50 & 0,6 & 0,21 \\
+$\kappa=10$ & 0,682 & 190 & 2,19 & 0,8 & 0,32 \\
+Kalman \eqref{eq:kalman} & --- & --- & --- & 0,4 & 0,11 \\
+\bottomrule
+\end{tabular}
+\end{center}
+Observer lambat (atau Kalman, yang di sini memberi dua pole lambat $-6{,}5\pm0{,}4j$~rad/s dan dua pole cepat) menghasilkan duty sangat halus, tetapi gangguan terbesar yang bisa dipulihkan turun dari 0,8 ke 0,4~rad/s. Observer lambat ``tidak percaya'' pengukuran saat batang tiba-tiba disentil. Desain bawaan memilih pemulihan gangguan. Jika di alat noise duty ternyata menjadi masalah (motor berdengung, panas), observer bisa diperlambat menurut tabel ini, dengan konsekuensi gangguan yang bisa ditahan menjadi lebih kecil.
+
+%======================================================================
+\section{Hasil simulasi nonlinear: C1 dan C2}
+
+Metrik dan skenario sama dengan Bagian~5 (\kode{uji\_ketahanan}; controller nominal, alat divariasikan):
+\begin{center}
+\begin{tabularx}{\textwidth}{@{}P{3.6cm} L L L L@{}}
+\toprule
+Alat (contoh) & Pulih C1 / C2 (rad/s) & Miring C1 / C2 & $x_{\max}$ C1 / C2 (mm) & Noise $\pm2$ \\
+\midrule
+nominal & 0,9 / 0,8 & $8^\circ$ / $8^\circ$ & 34,1 / 38,3 & ya / ya \\
+$\omega\times0{,}97$ & 0,8 / 0,7 & $7^\circ$ / $7^\circ$ & 36,9 / 41,5 & ya / ya \\
+$\omega\times1{,}03$ & 1,0 / 0,9 & $8^\circ$ / $8^\circ$ & 31,6 / 35,5 & ya / ya \\
+$K\times0{,}9$ & 0,8 / 0,8 & $8^\circ$ / $8^\circ$ & 35,4 / 39,8 & ya / ya \\
+$K\times1{,}1$ & 0,9 / 0,8 & $8^\circ$ / $8^\circ$ & 33,3 / 37,4 & ya / ya \\
+$u_c\times0{,}9$ & 0,9 / 0,8 & $8^\circ$ / $8^\circ$ & 34,3 / 37,7 & ya / ya \\
+$u_c\times1{,}1$ & 0,9 / 0,8 & $8^\circ$ / $8^\circ$ & 34,6 / 39,2 & ya / ya \\
+$b_\theta\times2$ & 0,9 / 0,8 & $8^\circ$ / $8^\circ$ & 35,1 / 38,5 & ya / ya \\
+$\tau\times1{,}3$ & 0,8 / 0,8 & $7^\circ$ / $7^\circ$ & 35,4 / 39,2 & ya / ya \\
+$M\times1{,}15$ & 0,9 / 0,8 & $8^\circ$ / $8^\circ$ & 33,9 / 38,1 & ya / ya \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Pada parameter contoh, kedua controller berhasil pada semua variasi. C2 sedikit lebih lemah terhadap sentilan (0,1~rad/s lebih kecil) dan memakai sekitar 4~mm lebih banyak rel. Ini sejalan dengan margin fasenya yang lebih kecil. Keunggulan C2 ada pada sinyal yang lebih halus (RMS $\phi$ hampir separuh C1). Kesimpulan ini \textbf{belum berlaku untuk alat}: di alat, ketidaktepatan model (terutama kompensasi deadzone) bisa membuat C2 lebih buruk, sedangkan noise encoder yang lebih besar bisa membuat C1 lebih buruk.
+
+%======================================================================
+\section{Uji di alat}
+
+Urutan dan metrik sama dengan C1 (Bagian~5) agar perbandingannya adil: CAP, posisi awal, gangguan, durasi, dan jumlah ulangan dibuat sama. Pemeriksaan khusus observer:
+\begin{enumerate}
+\item \textbf{Uji kering (motor mati).} Saat cart dan batang ditahan diam, \kode{xh\_x} dan \kode{xh\_phi} harus mendekati \kode{x} dan \kode{phi}. Estimasi \emph{kecepatan} C2 di uji kering \textbf{tidak bisa dipakai menilai observer}, karena observer menganggap motor bergerak padahal motor mati.
+\item \textbf{Saat balancing dengan C1.} Observer berjalan di latar. Bandingkan \kode{xh} baris $k$ dengan pengukuran baris $k+1$ (observer prediksi). Jika error estimasi posisi dan sudut kecil dan tanpa bias, model cukup benar untuk mencoba C2.
+\item \textbf{Balancing C2.} Mulai dengan CAP yang sama dengan C1, lalu catat metrik yang sama ditambah RMS error estimasi.
+\end{enumerate}
+
+%======================================================================
+\section{Parameter yang perlu disesuaikan jika alat tidak sesuai simulasi}
+
+\begin{longtable}{@{}P{4.2cm} P{4.0cm} P{7.2cm}@{}}
+\toprule
+Gejala & Parameter yang disesuaikan & Tindakan \\
+\midrule
+\endhead
+\kode{xh\_phi} atau \kode{xh\_x} berbeda tetap dari pengukuran (bias) & $u_c$, $u_b$, $\rho$ (kompensasi deadzone); $K$ motor & Bias berarti plant menerima input berbeda dari $u_{m,\mathrm{eff}}$ (\eqref{eq:err} dengan $d\neq0$). Perbaiki identifikasi deadzone dan $K$ (Bagian~3) sebelum mengubah $L$ \\
+Estimasi berosilasi, \kode{xh} baris $k$ jauh dari ukuran baris $k+1$ & $\omega$, $\tau$, $c$, $\mu$ (model $A_d$, $B_d$) & Model salah. Ulangi identifikasi; cek dengan log C1 sebelum C2 dinyalakan \\
+C2 gagal, C1 berhasil pada CAP sama & model atau kompensasi; margin C2 lebih kecil & Kembali ke dua baris di atas; jika model sudah sesuai, coba observer \emph{current} atau pole observer yang lebih cepat (naikkan \kode{batas}) \\
+Duty bergetar keras dengan C2 & \kode{batas} (kecepatan observer) & Turunkan \kode{batas} (misalnya 30~rad/s) atau pakai \kode{metode = 'kalman'}; periksa ulang gangguan terbesar yang bisa dipulihkan \\
+Sentilan kecil sudah menjatuhkan batang & observer terlalu lambat & Naikkan \kode{batas}/$\kappa$; jika noise menjadi masalah, kompromi dengan tabel kecepatan observer \\
+Lonjakan duty saat mulai balancing & inisialisasi $\hat{\mathbf x}$ & Periksa \kode{isiObserver} dipanggil tepat sebelum balancing; EMA harus sudah berjalan beberapa sampel \\
+Error kecepatan besar saat duty jenuh atau CAP aktif & $u_{m,\mathrm{eff}}$ & Pastikan observer memakai \kode{umEff} (setelah CAP), bukan $u_m$ \\
+Kalman: hasil sangat peka terhadap $\sigma_u$ & $\sigma_u$, $n$ & Ukur noise encoder dari data diam ($n$); naikkan $\sigma_u$ jika deadzone sulit dikompensasi \\
+\bottomrule
+\end{longtable}
+Setiap perubahan dilakukan di \kode{rancang\_observer.m} (opsi lewat \kode{pendulum.rancang(P, opsi)}), lalu \kode{analisis\_observer}, \kode{uji\_ketahanan}, dan \kode{simulasi\_swingup} dijalankan ulang sebelum diekspor ke firmware.
+
+%======================================================================
+\section{Peta persamaan ke kode}
+
+\begin{tabularx}{\textwidth}{@{}P{5.2cm} L@{}}
+\toprule
+Persamaan & Kode \\
+\midrule
+\eqref{eq:obs} observer & \kode{inti.h} \kode{balancing} (bagian bawah); \kode{simulasi.m} (\kode{xh = D.Ad*xh + ...}) \\
+\eqref{eq:c2} hukum C2 & \kode{inti.h} \kode{balancing} (\kode{jenis = 2}) \\
+$u_{m,\mathrm{eff}}$ & \kode{inti.h} \kode{terapkan} (\kode{umEff}); \kode{simulasi.m} \kode{kompensasi} \\
+Inisialisasi & \kode{inti.h} \kode{isiObserver}; \kode{simulasi.m} saat tangkap \\
+\eqref{eq:pole}, \eqref{eq:kalman} gain $L$ & \kode{rancang\_observer.m} \\
+\eqref{eq:err}, \eqref{eq:sep} kestabilan & \kode{matriks\_loop.m} (\kode{A2}, \kode{A2e}); \kode{analisis\_observer.m} bagian 3--5 \\
+\eqref{eq:C2z} margin, tunda & dihitung untuk dokumen ini dengan \kode{allmargin} (belum menjadi skrip repo) \\
+Noise, kompromi & \kode{analisis\_observer.m} bagian 6--7 \\
+Ekspor & \kode{ekspor\_parameter.m} $\rightarrow$ \kode{parameter.h} (\kode{L}, \kode{AD}, \kode{BD}) \\
+\bottomrule
+\end{tabularx}
+
+\end{document}

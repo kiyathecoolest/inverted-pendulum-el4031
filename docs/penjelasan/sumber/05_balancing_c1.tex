@@ -1,0 +1,278 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=2.2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,array,longtable}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage{fancyhdr}
+
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcommand{\kode}[1]{\texttt{\small #1}}
+\setlist{itemsep=2pt,topsep=3pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\renewcommand{\arraystretch}{1.25}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\small EL4031 Sistem Kendali Multivariabel --- Tugas Besar}
+\rhead{\small Bagian 5: Balancing dan Controller 1}
+\cfoot{\small \thepage}
+
+\title{\textbf{Bagian 5 --- Pemilihan Controller Balancing dan Controller~1}\\[4pt]
+\large Dokumen 5 dari 8: DLQR, bobot Bryson, estimasi kecepatan EMA, dan hasilnya}
+\author{Inverted Pendulum EL4031}
+\date{6 Desember 2026}
+
+\begin{document}
+\maketitle
+\thispagestyle{fancy}
+
+Dokumen ini menjelaskan kenapa balancing memakai umpan balik state dengan gain DLQR, bagaimana gain itu dihitung, bagaimana Controller~1 (C1) memperoleh kecepatan dari encoder, dan apa hasilnya. Controller~2 memakai gain yang sama dengan estimator berbeda (Bagian~6).
+
+\textbf{Status hasil (6 Des 2026).} Parameter alat belum sah (Bagian~3), sehingga C1 \textbf{belum diuji di alat}. Semua angka hasil di dokumen ini berasal dari \kode{muat\_parameter('contoh')}, yaitu parameter karangan bawaan kode. Angka itu menunjukkan bahwa metode dan kode bekerja, bukan kinerja alat. Prosedur dan metrik uji alat ada di Subbab~\ref{sec:alat}.
+
+Kode yang terkait:
+\begin{itemize}
+\item \kode{matlab/+pendulum/rancang.m}: bobot $Q$, $R$, gain $K$ (\kode{dlqr}), dan $\alpha$;
+\item \kode{matlab/+pendulum/matriks\_loop.m}: matriks loop tertutup C1 orde 8;
+\item \kode{firmware/kendali/inti.h}: \kode{ukur} (EMA), \kode{balancing} (hukum kendali), \kode{terapkan} (saturasi, kompensasi, kuantisasi);
+\item \kode{matlab/uji\_ketahanan.m}, \kode{simulasi\_swingup.m}: simulasi nonlinear dengan gangguan dan variasi parameter.
+\end{itemize}
+
+%======================================================================
+\section{Referensi}
+
+\begin{longtable}{@{}l P{10.3cm} P{4.6cm}@{}}
+\toprule
+No & Referensi & Yang diambil \\
+\midrule
+\endhead
+{[1]} & B.~D.~O.~Anderson, J.~B.~Moore, \emph{Optimal Control: Linear Quadratic Methods}. Prentice Hall, 1990, \S2--3 dan \S5. & LQR, persamaan Riccati, sifat robust \\
+{[2]} & A.~E.~Bryson, Y.-C.~Ho, \emph{Applied Optimal Control}. Hemisphere, 1975, \S5.4. & Aturan Bryson untuk memilih $Q$ dan $R$ \\
+{[3]} & G.~F.~Franklin, J.~D.~Powell, M.~L.~Workman, \emph{Digital Control of Dynamic Systems}, 3rd ed. Addison-Wesley, 1998, \S9. & DLQR, DARE, kestabilan Lyapunov diskrit \\
+{[4]} & K.~J.~Åström, B.~Wittenmark, \emph{Computer-Controlled Systems}, 3rd ed. Prentice Hall, 1997, \S7. & Turunan diskrit dan filter orde satu; pengaruh tunda \\
+{[5]} & S.~Skogestad, I.~Postlethwaite, \emph{Multivariable Feedback Control}, 2nd ed. Wiley, 2005, \S2.4 dan \S5.9. & Margin gain/fase pada plant tidak stabil (margin bawah) \\
+{[6]} & Control Tutorials for MATLAB and Simulink (CTMS), ``Inverted Pendulum: Digital Controller Design,'' University of Michigan, \url{https://ctms.engin.umich.edu/CTMS/}. & Langkah \kode{dlqr}, $Q=C^\top C$, tuning $Q$ \\
+{[7]} & H.~Olsson \emph{et al.}, ``Friction models and friction compensation,'' \emph{Eur. J. Control}, vol.~4, no.~3, pp.~176--195, 1998. & Kompensasi deadzone di depan controller \\
+\bottomrule
+\end{longtable}
+
+%======================================================================
+\section{Kebutuhan dan pilihan controller}
+
+Dari Bagian~4: sistem SIMO (satu duty, dua keluaran) dengan satu pole tidak stabil $p$, integrator posisi, dan zero RHP pada $x$. Controller balancing harus:
+\begin{enumerate}
+\item menstabilkan $\phi$ dan $x$ \emph{bersamaan} dari satu input;
+\item memakai kedua encoder (Bagian~4, Subbab batas kinerja);
+\item menjaga cart di dalam setengah rel aman $X$ dan duty di dalam batas teruji;
+\item dihitung dalam 10~ms di ESP32, dengan gain yang bisa diekspor dari MATLAB.
+\end{enumerate}
+
+\begin{center}
+\begin{tabularx}{\textwidth}{@{}P{3.3cm} L L@{}}
+\toprule
+Pilihan & Kelebihan & Kekurangan untuk proyek ini \\
+\midrule
+PID sudut saja & Sederhana & Tidak mengendalikan $x$: cart lari dari rel (mode $s=0$) \\
+Dua PID bertingkat & Familiar & Penalaan dua loop yang saling memengaruhi; tidak ada cara sistematis memasukkan batas $X$ dan duty \\
+Pole placement & Pole bisa dipilih langsung & Pole 4 buah harus ditebak; hubungan ke batas rel dan duty tidak langsung \\
+\textbf{DLQR} & Satu gain $K$ untuk 4 state; bobot langsung dari batas fisik (Bryson); kestabilan terjamin lewat Riccati; \kode{dlqr} di MATLAB & Butuh semua state; kecepatan harus diestimasi (C1: EMA, C2: observer) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Karena itu kedua controller memakai \textbf{gain DLQR yang sama}. Perbedaan C1 dan C2 hanya pada cara mendapatkan kecepatan, sehingga perbandingan keduanya mengisolasi pengaruh estimator.
+
+%======================================================================
+\section{Gain DLQR}
+
+\textbf{Kriteria.} Untuk model diskrit (2.16) dengan state $\mathbf x=[x-x_{\mathrm{ref}},\,v,\,\phi,\,\dot\phi]^\top$, dicari $u_{m,k}=-K\mathbf x_k$ yang meminimumkan [1], [3]
+\begin{equation}
+J=\sum_{k=0}^{\infty}\Big(\mathbf x_k^\top Q\,\mathbf x_k+R\,u_{m,k}^2\Big) \label{eq:J}
+\end{equation}
+\textbf{Solusi.} $P$ adalah solusi stabil persamaan Riccati aljabar diskrit (DARE):
+\begin{equation}
+P=Q+A_d^\top PA_d-A_d^\top PB_d\big(R+B_d^\top PB_d\big)^{-1}B_d^\top PA_d,\qquad K=\big(R+B_d^\top PB_d\big)^{-1}B_d^\top PA_d \label{eq:dare}
+\end{equation}
+Solusi ini ada karena $(A_d,B_d)$ controllable (Bagian~4) dan $Q\succ0$.
+
+\textbf{Bobot (aturan Bryson [2]).} Setiap bobot adalah kebalikan kuadrat deviasi terbesar yang masih diterima:
+\begin{equation}
+Q=\operatorname{diag}\!\left(\frac{1}{(0{,}5X)^2},\ \frac1{v_{\max}^2},\ \frac1{\phi_s^2},\ \frac1{(\omega\phi_s)^2}\right),\qquad R=\frac{1}{(0{,}7\,u_{m,\max})^2} \label{eq:bryson}
+\end{equation}
+\begin{center}
+\begin{tabularx}{\textwidth}{@{}P{3.4cm} P{5.2cm} L@{}}
+\toprule
+Besaran & Definisi & Alasan \\
+\midrule
+$X$ & setengah rel aman (3.3) & cart tidak boleh keluar rel \\
+$0{,}5X$ & deviasi posisi yang diterima & menyisakan setengah rel untuk gangguan \\
+$u_{m,\max}$ & $u_{\lim}-\max(u_{c,+},u_{c,-})$ & duty yang tersisa setelah kompensasi deadzone \\
+$v_{\max}$ & $K\,u_{m,\max}$ & kecepatan tunak cart pada $u_{m,\max}$ \\
+$\phi_s=6^\circ$ & deviasi sudut yang diterima & di dalam daerah linear $|\phi|<8^\circ$ (Bagian~2) \\
+$\omega\phi_s$ & deviasi kecepatan sudut & kecepatan ayunan alami pada amplitudo $\phi_s$ \\
+$0{,}7\,u_{m,\max}$ & input yang diterima & menyisakan 30\% duty untuk kompensasi dan gangguan \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Faktor 0,5; 0,7; dan $6^\circ$ adalah \textbf{pilihan desain}, bukan hasil ukur. Bobot ini lebih bermakna daripada $Q=C^\top C$, $R=1$ di CTMS [6], yang tidak memperhatikan satuan maupun batas alat (\kode{kontrol\_digital.m} langkah~4 masih menampilkan versi CTMS sebagai pembanding).
+
+\textbf{Arti tanda gain.} Dengan $u=-K\mathbf x$, gain contoh $K=[-7{,}85;\ -5{,}95;\ 12{,}4;\ 1{,}86]$. Gain sudut positif: $\phi>0$ berarti ujung atas batang condong ke $-x$ (pusat massa di $x-l\sin\phi$), dan menghasilkan duty negatif, sehingga cart mengejar ke bawah titik berat (Bagian~2, arti tanda $B$). Gain posisi \textbf{negatif}: untuk kembali ke tengah dari $x>0$, cart justru didorong sedikit ke $+x$ lebih dulu agar batang condong ke $-x$, lalu keduanya bergerak ke tengah. Ini akibat langsung zero RHP pada $G_x$ (Bagian~4). Konsekuensi praktisnya: jika batang ditahan tangan pada sudut tetap, gain ini membuat cart terus menjauh. Karena itu firmware baru menyalakan motor setelah batang miring sendiri sekitar $0{,}8^\circ$ dari posisi saat dipegang.
+
+%======================================================================
+\section{Controller 1: kecepatan dari turunan encoder dan EMA}
+
+\textbf{Estimasi kecepatan.} C1 tidak memakai model untuk estimasi. Kecepatan cart dan sudut dihitung dari selisih dua pembacaan encoder berurutan, lalu dihaluskan dengan filter EMA:
+\begin{equation}
+\mathbf w_k=\frac{\alpha}{T_s}\big(\mathbf y_k-\mathbf y_{k-1}\big)+(1-\alpha)\,\mathbf w_{k-1},\qquad \mathbf w=\begin{bmatrix}v_f\\ \dot\phi_f\end{bmatrix},\quad \alpha=0{,}5 \label{eq:ema}
+\end{equation}
+Selisih sudut memakai $\theta$ kontinu (tanpa \kode{wrap}), sehingga tidak ada lonjakan di $\pm\pi$. Dalam domain $z$, filter \eqref{eq:ema} adalah
+\begin{equation}
+F(z)=\frac{\alpha}{T_s}\cdot\frac{1-z^{-1}}{1-(1-\alpha)z^{-1}} \label{eq:Fz}
+\end{equation}
+yaitu turunan mundur yang dilewatkan filter lolos-rendah orde satu [4].
+
+\textbf{Kompromi $\alpha$.} Pada frekuensi rendah, turunan mundur menunda setengah sampel dan filter EMA menunda $(1-\alpha)/\alpha$ sampel. Dengan $\alpha=0{,}5$ totalnya sekitar $1{,}5\,T_s=15$~ms. Sebaliknya, perubahan satu count encoder menghasilkan lonjakan kecepatan $\alpha k_\theta/T_s$. Pada resolusi contoh ($k_\theta=1{,}57\times10^{-3}$ rad/count), satu count sudut mengubah duty sebesar $|k_4|\alpha k_\theta/T_s\approx0{,}15$ lewat suku kecepatan, dibandingkan $0{,}02$ lewat suku sudut. Jadi:
+\begin{itemize}
+\item $\alpha$ besar: tunda kecil, tetapi noise kuantisasi besar di duty;
+\item $\alpha$ kecil: duty lebih halus, tetapi tunda menggerus margin (Subbab~\ref{sec:stabil}).
+\end{itemize}
+$\alpha=0{,}5$ adalah pilihan desain yang harus diperiksa ulang dengan noise encoder alat.
+
+\textbf{Hukum kendali dan urutan di firmware} (setiap $T_s=10$~ms):
+\begin{equation}
+u_{m,k}=-K_p\,\mathbf y_k-K_v\,\mathbf w_k,\qquad K_p=[k_1\ k_3],\quad K_v=[k_2\ k_4] \label{eq:c1}
+\end{equation}
+\begin{enumerate}
+\item baca encoder, hitung \eqref{eq:ema}, $\phi=\operatorname{wrap}(\theta-\pi)$;
+\item hitung $u_m$ dari \eqref{eq:c1}, lalu jepit ke $\pm u_{m,\max}$;
+\item tambahkan kompensasi deadzone (2.4), bulatkan ke tingkat timer, batasi dengan CAP;
+\item hitung $u_{m,\mathrm{eff}}$, yaitu input yang benar-benar sampai ke model setelah pembulatan dan pembatasan (dipakai observer C2 untuk log);
+\item pengaman: berhenti jika $|\phi|>25^\circ$ (\kode{JATUH}) atau cart diprediksi melewati batas aman (\kode{BATAS\_PREDIKSI}).
+\end{enumerate}
+
+%======================================================================
+\section{Analisis kestabilan}\label{sec:stabil}
+
+\textbf{1. Umpan balik state ideal.} Dengan $A_K=A_d-B_dK$, persamaan \eqref{eq:dare} dapat ditulis ulang sebagai
+\begin{equation}
+A_K^\top PA_K-P=-\big(Q+K^\top RK\big)\prec0 \label{eq:lyap}
+\end{equation}
+sehingga $V(\mathbf x)=\mathbf x^\top P\mathbf x$ adalah fungsi Lyapunov dan $A_K$ stabil [3]. Bukti ini mengandaikan kecepatan diketahui tepat, padahal C1 memakai \eqref{eq:ema}.
+
+\textbf{2. Loop C1 lengkap (orde 8).} Dengan state $\boldsymbol\xi_k=[\mathbf x_k^\top\ \mathbf y_{k-1}^\top\ \mathbf w_{k-1}^\top]^\top$ dan $\beta=\alpha/T_s$:
+\begin{equation}
+\boldsymbol\xi_{k+1}=A_{C1}\boldsymbol\xi_k,\qquad
+A_{C1}=\begin{bmatrix}A_d-B_d(K_pC+\beta K_vC)&\beta B_dK_v&-(1-\alpha)B_dK_v\\ C&0&0\\ \beta C&-\beta I&(1-\alpha)I\end{bmatrix} \label{eq:AC1}
+\end{equation}
+C1 stabil secara linear jika dan hanya jika semua $|\operatorname{eig}(A_{C1})|<1$, atau setara, jika $A_{C1}^\top SA_{C1}-S=-I$ punya solusi $S\succ0$.
+
+\textbf{3. Margin di input plant.} Loop diputus di $u_m$: $L(z)=-C_1(z)\,G(z)$ dengan $C_1(z)=-(K_p+K_vF(z))$ dan $G(z)=C(zI-A_d)^{-1}B_d$. Karena plant open loop tidak stabil, ada \textbf{margin gain bawah}: gain loop yang terlalu kecil juga membuat sistem jatuh [5]. Jadi gain loop boleh berada di selang $[g_{\min},g_{\max}]$, bukan hanya di bawah batas atas.
+
+\textbf{4. Toleransi tunda.} Tunda $n$ sampel dimodelkan sebagai $z^{-n}L(z)$ dan kestabilan loop tertutup diperiksa untuk $n=0,1,2,3$.
+
+\begin{center}
+\begin{tabularx}{\textwidth}{@{}P{7.4cm} L@{}}
+\toprule
+Hasil (parameter contoh, \textbf{angka karangan}) & Nilai \\
+\midrule
+$K$ & $[-7{,}85;\ -5{,}95;\ 12{,}36;\ 1{,}86]$ \\
+Pole $A_d-B_dK$ (setara kontinu $s=\ln z/T_s$) & $-59{,}1$;\ $-6{,}50$;\ $-3{,}83\pm2{,}15j$ (1/s) \\
+$\lambda_{\min}(P)$ dari \eqref{eq:lyap} & 4,03 $>0$ \\
+$\max|\operatorname{eig}(A_{C1})|$ & 0,969 $<1$ (stabil) \\
+$\lambda_{\min}(S)$; residu Lyapunov & 1,0; $3.7\times10^{-9}$ \\
+Margin gain C1 (bawah; atas) & 0,34 ($-9{,}5$~dB); 4,95 ($+13{,}9$~dB) \\
+Margin fase C1; frekuensi crossover & $62^\circ$; 35~rad/s ($\approx5p$, memenuhi $\omega_B>2p$) \\
+Margin fase umpan balik ideal & $82^\circ$ (EMA mengambil $20^\circ$) \\
+Stabil dengan tunda 0 / 1 / 2 / 3 sampel & ya / ya / ya / ya ($\max|z|=0{,}997$, hampir batas) \\
+$\max|\operatorname{eig}(A_{C1})|$ untuk $\alpha=0{,}2;\ 0{,}5;\ 1{,}0$ & 0,977;\ 0,969;\ 0,959 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Pole yang paling lambat ($-3{,}83\pm2{,}15j$) berasal dari pengembalian posisi cart, sehingga cart kembali ke tengah dalam orde $4/3{,}83\approx1$~s, sedangkan sudut dikoreksi jauh lebih cepat.
+
+%======================================================================
+\section{Hasil simulasi nonlinear}\label{sec:sim}
+
+Simulator Bagian~1 (model dua arah, gesekan, deadzone dan kompensasinya, kuantisasi encoder dan duty, batas duty, prediksi batas rel) menjalankan C1 dengan langkah integrasi 1~ms dan periode kendali 10~ms. Controller selalu memakai parameter \emph{nominal}, sedangkan ``alat'' yang disimulasikan divariasikan satu per satu (\kode{pendulum.variasi}). Metrik dari \kode{uji\_ketahanan}:
+\begin{itemize}
+\item \textbf{pulih}: lonjakan $\dot\phi$ terbesar (rad/s) yang pulih di kedua arah;
+\item \textbf{miring}: sudut awal terbesar (dari diam) yang pulih di kedua arah;
+\item \textbf{$x_{\max}$}: simpangan cart terbesar untuk lonjakan 0,5~rad/s;
+\item \textbf{noise}: berhasil dengan noise baca $\pm2$ count dan lonjakan 0,5~rad/s.
+\end{itemize}
+
+\begin{center}
+\begin{tabularx}{\textwidth}{@{}P{4.2cm} P{2.2cm} P{2.0cm} P{2.4cm} L@{}}
+\toprule
+Alat (contoh) & Pulih (rad/s) & Miring & $x_{\max}$ (mm) & Noise $\pm2$ \\
+\midrule
+nominal & 0,9 & $8^\circ$ & 34,1 & ya \\
+$\omega\times0{,}97$ & 0,8 & $7^\circ$ & 36,9 & ya \\
+$\omega\times1{,}03$ & 1,0 & $8^\circ$ & 31,6 & ya \\
+$K\times0{,}9$ / $\times1{,}1$ & 0,8 / 0,9 & $8^\circ$ & 35,4 / 33,3 & ya \\
+$u_c\times0{,}9$ / $\times1{,}1$ & 0,9 / 0,9 & $8^\circ$ & 34,3 / 34,6 & ya \\
+$b_\theta\times2$ & 0,9 & $8^\circ$ & 35,1 & ya \\
+$\tau\times1{,}3$ & 0,8 & $7^\circ$ & 35,4 & ya \\
+$M\times1{,}15$ & 0,9 & $8^\circ$ & 33,9 & ya \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Pada parameter contoh ($X=90$~mm), C1 berhasil pada semua variasi. Kasus terburuk adalah $\omega\times0{,}97$, yaitu batang yang jatuh lebih cepat dari model controller. Simpangan cart sekitar 35~mm memakai hampir 40\% setengah rel untuk gangguan kecil, sehingga rel yang lebih pendek akan menjadi batas pertama. Sudut awal yang bisa dipulihkan ($7$--$8^\circ$) sejalan dengan batas linear di Bagian~2. Simulasi belum memuat tunda aktuator, kelenturan sabuk, dan noise listrik.
+
+%======================================================================
+\section{Uji di alat}\label{sec:alat}
+
+Urutan di \kode{lab\_kendali} (panduan: \kode{docs/panduan\_kendali.md}):
+\begin{enumerate}
+\item \textbf{Uji kering (motor mati, menu~4).} Batang condong ke $+x$ ($\phi<0$) harus menghasilkan duty positif, dan sebaliknya. Jika tandanya terbalik, motor tidak boleh dinyalakan.
+\item \textbf{Balancing dengan angkat manual (menu~5).} CAP mulai dari 0,47 dan dinaikkan bertahap. Batang diangkat dari ujungnya, ditahan diam, lalu dilepas tanpa didorong. Durasi mulai 3--5~s.
+\item \textbf{Balancing dengan gangguan.} Tekan \textbf{G} saat menyentil batang; awal gangguan yang tepat ditentukan dari data sudut.
+\end{enumerate}
+\textbf{Metrik yang dicatat untuk C1} (sama dengan C2 agar adil): jumlah percobaan dan keberhasilan, lama bertahan, RMS $\phi$ dan RMS duty di fase tunak, $|x-x_{\mathrm{ref}}|$ maksimum, gangguan terbesar yang pulih, dan alasan berhenti. Bandingkan dengan simulasi pada CAP yang sama, karena simulasi memakai duty teruji penuh.
+
+%======================================================================
+\section{Parameter yang perlu disesuaikan jika alat tidak sesuai simulasi}
+
+\begin{longtable}{@{}P{4.2cm} P{4.0cm} P{7.2cm}@{}}
+\toprule
+Gejala & Parameter yang disesuaikan & Tindakan \\
+\midrule
+\endhead
+Uji kering: tanda duty terbalik & tanda $\theta$ atau $x$, bukan $K$ & Ulangi uji tanda (Bagian~3); jangan membalik tanda $K$ secara manual \\
+Batang langsung jatuh ke satu sisi & offset nol sudut & Ukur $\phi$ saat batang ditahan tegak diam; koreksi offset sebelum mengubah $K$ \\
+Duty bergetar keras, motor berdengung & $\alpha$ terlalu besar; $\phi_s$ terlalu kecil (gain sudut besar) & Turunkan $\alpha$ ke 0,3--0,4 sambil memeriksa $\max|\operatorname{eig}(A_{C1})|$; atau naikkan $\phi_s$ ke 8°. Pertimbangkan C2 \\
+Osilasi lambat yang makin besar & tunda total lebih besar dari model; $\alpha$ terlalu kecil & Ukur waktu loop; uji toleransi tunda dengan $z^{-n}$; naikkan $\alpha$ \\
+Cart mendekati batas rel saat gangguan kecil & bobot posisi $0{,}5X$ & Turunkan ke $0{,}3X$--$0{,}4X$ (gain posisi naik), lalu cek ulang margin dan duty \\
+Duty sering jenuh di batas & $R$ (faktor 0,7) atau CAP & Naikkan CAP bertahap sampai duty teruji; atau perbesar $R$ (faktor 0,5) agar gain lebih lunak \\
+Getar kecil di sekitar diam (limit cycle) & kompensasi deadzone $u_c$, $u_b$, $\rho$ & Lihat Bagian~2--3; jangan dikompensasi dengan menaikkan $K$ \\
+Cart perlahan menjauh walaupun batang tegak & offset sudut, rel miring & Batang tegak ``sebenarnya'' bukan $\phi=0$: koreksi offset; periksa kerataan rel \\
+Kinerja beda antara kiri dan kanan & $k_u$ rata-rata (2.6) & Bandingkan $K_\pm$; jika berbeda jauh, skala $u_m$ per arah \\
+\bottomrule
+\end{longtable}
+Setiap perubahan $Q$, $R$, atau $\alpha$ dilakukan di \kode{rancang.m}, lalu \kode{simulasi\_swingup} dan \kode{uji\_ketahanan} dijalankan ulang sebelum diekspor ke firmware. Gain tidak diubah langsung di \kode{parameter.h}.
+
+%======================================================================
+\section{Peta persamaan ke kode}
+
+\begin{tabularx}{\textwidth}{@{}P{5.2cm} L@{}}
+\toprule
+Persamaan & Kode \\
+\midrule
+\eqref{eq:J}--\eqref{eq:bryson} DLQR dan bobot & \kode{matlab/+pendulum/rancang.m} (\kode{D.Q}, \kode{D.R}, \kode{dlqr}) \\
+\eqref{eq:ema} EMA & \kode{inti.h} \kode{ukur}; \kode{simulasi.m}; \kode{D.alpha} \\
+\eqref{eq:c1} hukum C1 & \kode{inti.h} \kode{balancing} (\kode{jenis = 1}) \\
+\eqref{eq:lyap}, \eqref{eq:AC1} kestabilan & \kode{matriks\_loop.m} (\kode{A1}); \kode{simulasi\_swingup.m} (\kode{cek\_stabil}) \\
+Margin, tunda, sapuan $\alpha$ & dihitung untuk dokumen ini dengan \kode{margin}, \kode{allmargin} (belum menjadi skrip repo) \\
+Subbab~\ref{sec:sim} simulasi & \kode{uji\_ketahanan.m}, \kode{pendulum.variasi} \\
+Ekspor ke firmware & \kode{ekspor\_parameter.m} $\rightarrow$ \kode{firmware/kendali/parameter.h} \\
+\bottomrule
+\end{tabularx}
+
+\end{document}

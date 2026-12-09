@@ -1,0 +1,347 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=2.2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,array,longtable}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage{fancyhdr}
+
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcommand{\kode}[1]{\texttt{\small #1}}
+\setlist{itemsep=2pt,topsep=3pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\renewcommand{\arraystretch}{1.25}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\small EL4031 Sistem Kendali Multivariabel --- Tugas Besar}
+\rhead{\small Bagian 3: Pengukuran Parameter}
+\cfoot{\small \thepage}
+
+\title{\textbf{Bagian 3 --- Pengukuran Parameter Model}\\[4pt]
+\large Dokumen 3 dari 8: uji di alat dan identifikasi parameter yang dibutuhkan linearisasi}
+\author{Inverted Pendulum EL4031}
+\date{6 Desember 2026, diperbarui 9 Desember 2026}
+
+\begin{document}
+\maketitle
+\thispagestyle{fancy}
+
+Bagian~2 menghasilkan $A$ dan $B$ yang berisi $M_p$, $m$, $l$, $J_p$, $b_\theta$, $k_u$, dan $b_{eq}$, ditambah $u_b$, $u_c$, dan $\rho$ untuk kompensasi deadzone yang membuat model linear berlaku. Dokumen ini menjelaskan bagaimana setiap nilai itu diukur di alat, model apa yang difit ke data, dan kapan hasilnya layak dipakai. Nomor persamaan Bagian~1 dan~2 ditulis (1.$n$) dan (2.$n$).
+
+Kode yang dipakai:
+\begin{itemize}
+\item \kode{matlab/auto\_kalibrasi.m} dan \kode{firmware/kalibrasi/kalibrasi.ino}: menjalankan semua uji dan merekam data mentah encoder (500 sampel/s);
+\item \kode{matlab/lab\_kalibrasi.m}: menu manual untuk mengulang satu uji;
+\item \kode{matlab/identifikasi.m}: memfit model ke data dan menulis \kode{hasil/parameter.json};
+\item \kode{matlab/+pendulum/fisik.m}: mengubah hasil identifikasi menjadi parameter fisik.
+\end{itemize}
+Panduan langkah demi langkah di lab ada di \kode{docs/panduan\_kalibrasi.md}.
+
+\textbf{Status data (9 Des 2026).} Belum ada set parameter alat yang sah. Data 29~Nov ditolak (skala posisi tidak valid), dan sesi 6~Des alat~3 berhenti sebelum selesai karena batas rel dari pencarian motor salah (cart macet di tengah rel). Sejak itu skala sudut dan skala cart diambil dari spesifikasi encoder dan pulley, dan batas rel dari dua tanda yang dicapai dengan tangan (Subbab~\ref{sec:skala}); kalibrasi perlu diulang dengan kode terbaru. Semua angka di dokumen ini adalah spesifikasi, aturan uji, atau hasil pada \textbf{data sintetis}, bukan nilai alat yang terukur.
+
+%======================================================================
+\section{Referensi}
+
+\begin{longtable}{@{}l P{10.3cm} P{4.6cm}@{}}
+\toprule
+No & Referensi & Yang diambil \\
+\midrule
+\endhead
+{[1]} & L.~Ljung, \emph{System Identification: Theory for the User}, 2nd ed. Prentice Hall, 1999, \S7 dan \S16. & Prediction-error method, validasi silang, pemilihan struktur model \\
+{[2]} & J.~C.~Lagarias, J.~A.~Reeds, M.~H.~Wright, P.~E.~Wright, ``Convergence properties of the Nelder--Mead simplex method in low dimensions,'' \emph{SIAM J. Optimization}, vol.~9, no.~1, pp.~112--147, 1998. & Algoritma \kode{fminsearch} \\
+{[3]} & H.~Akaike, ``A new look at the statistical model identification,'' \emph{IEEE Trans. Automatic Control}, vol.~19, no.~6, pp.~716--723, 1974. & Kriteria AIC untuk suku $b_2$ \\
+{[4]} & B.~Efron, \emph{The Jackknife, the Bootstrap and Other Resampling Plans}. SIAM, 1982. & Selang ketidakpastian $\rho$ \\
+{[5]} & H.~Olsson, K.~J.~Åström, C.~Canudas de Wit, M.~Gäfvert, P.~Lischinsky, ``Friction models and friction compensation,'' \emph{Eur. J. Control}, vol.~4, no.~3, pp.~176--195, 1998. & Gesekan statik, Coulomb, viskos \\
+{[6]} & R.~Saco, ``Subspace identification of an inverted pendulum on a cart using state variables transformation,'' \emph{IFAC-PapersOnLine}, vol.~52, no.~11, pp.~244--249, 2019. & Identifikasi pendulum-cart dari data uji \\
+{[7]} & \emph{Protokol Pengukuran Parameter Pendulum, rev3} dan \emph{Amandemen rev3.0}, 4~Des~2026, protokol kit lain. & Uji step sampai duty 1; ayunan amplitudo besar; korelasi $K$--$u_c$--$\tau$; coast pendek membuat $f_c$, $f_v$ saling menukar \\
+\bottomrule
+\end{longtable}
+
+%======================================================================
+\section{Prinsip: ukur besaran ternormalisasi, lalu ubah ke fisik}
+
+Gaya motor (N) dan torsi poros (N\,m) tidak bisa diukur langsung tanpa sensor gaya. Yang bisa diukur dengan dua encoder hanyalah gerak. Karena itu identifikasi memakai dua model gerak dari Bagian~1 yang \textbf{tidak memerlukan} $m$, $l$, atau $J_p$:
+\begin{align}
+\ddot\theta&=-\omega^2\sin\theta-b\dot\theta-f_p\operatorname{sign}\dot\theta-b_{2,id}\dot\theta|\dot\theta|-c\cos\theta\,\ddot x &&\text{(1.19)}\notag\\
+\dot v&=\frac{K(u-u_c)-v}{\tau} &&\text{(1.20)}\notag
+\end{align}
+Delapan besaran ternormalisasi ($\omega$, $b$, $f_p$, $b_{2,id}$, $c$, $K$, $\tau$, $u_c$) diukur dari gerak. Massa $M$, $m$ dan jarak $l$ diukur dengan timbangan dan penggaris. Konversi ke parameter fisik ada di Subbab~\ref{sec:konversi}.
+
+\begin{center}
+\begin{tabularx}{\textwidth}{@{}P{3.4cm} P{4.6cm} L@{}}
+\toprule
+Dibutuhkan di & Parameter & Uji (label di keluaran \kode{auto\_kalibrasi}) \\
+\midrule
+Skala sensor & $k_\theta$ (rad/count), $k_x$ (m/count) & spesifikasi encoder dan pulley; pemeriksa: [c] jarak tanda, [5] kopling \\
+Rel & $x_{\mathrm{ref}}$, $X$, batas aman & [c] titik nol dan dua tanda rel (motor mati) \\
+$A$, $B$ & $M$, $m$, $l$ & [a] ukuran fisik \\
+$A$, $B$ & $\omega\to J_p$, $b\to b_\theta$ & [6] ayunan bebas \\
+$A$, $B$ & $K$, $\tau\to k_u$, $b_{eq}$ & [5] uji step \\
+Kompensasi (2.4) & $u_b$, $u_c$, $\rho$ & [2] deadzone di tengah dan sepanjang daerah aman; [5] step dan coast \\
+Simulasi nonlinear & $f_p$, $b_2$, $f_c$, $f_v$ & [6] ayunan; [5] coast \\
+Tanda & tanda motor, tanda $\theta$ & [1] arah motor; [4] tanda $\theta$ \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+%======================================================================
+\section{Ukuran fisik dan skala sensor}\label{sec:skala}
+
+\subsection{Massa dan pusat massa (tanpa motor)}
+\begin{itemize}
+\item $M$: cart dan semua yang ikut bergerak lurus, batang dilepas. Sabuk dan rotor tidak ditimbang.
+\item $m$: batang beserta poros dan baut yang ikut berputar.
+\item $l$: batang diletakkan di tepi tajam sampai seimbang; jarak titik seimbang ke sumbu poros. $L/2$ hanya boleh dipakai jika batang benar-benar seragam.
+\end{itemize}
+Masing-masing diukur 3 kali; program memperingatkan jika sebarannya lebih dari 5\%.
+
+\subsection{Skala sudut $k_\theta$ dan nol sudut}
+Firmware membaca encoder dalam mode x4 (kedua tepi kanal A dan B), sehingga satu putaran batang memberi $4N_\theta$ count. Dengan encoder batang 1000~P/R (spesifikasi, \kode{C.SPEK\_PENDULUM\_PPR}):
+\begin{equation}
+k_\theta=\frac{2\pi}{4N_\theta}=\frac{2\pi}{4000}\ \text{rad/count}=0{,}09^\circ/\text{count} \label{eq:ktheta}
+\end{equation}
+Langkah b hanya menunggu batang menggantung diam lalu menetapkan $\theta=0$ (\kode{ZEROT}). Posisi menggantung diam selalu sama karena gravitasi, sehingga tidak perlu tanda acuan.
+
+\textbf{Pemeriksa opsional} (\kode{C.CEK\_SUDUT\_TANGAN = true}). Cart ditahan, batang diputar \textbf{satu putaran penuh} lalu dibiarkan diam, kemudian diputar balik satu putaran dan dibiarkan diam lagi. Dengan $n_0$, $n_1$, $n_2$ count di ketiga posisi diam:
+\begin{equation}
+k_1=|n_1-n_0|,\quad k_2=|n_1-n_2|,\qquad k_\theta=\frac{2\pi}{\overline{k}},\quad \overline{k}=\operatorname{rata}\Big(\tfrac{k_1+k_2}{2}\Big) \label{eq:kthetatangan}
+\end{equation}
+Percobaan dibuang jika $\min(k_1,k_2)<40$, $|k_1-k_2|>2\%$, atau posisi akhir tidak kembali ke awal ($|n_2-n_0|>3\%\,k_1$). Jika data ini ada, $\overline{k}$ yang dipakai, dan program memperingatkan jika $\overline{k}$ berbeda lebih dari 1\% dari $4N_\theta$ (kabel encoder, transisi ilegal, atau count hilang). Alat~3 memberi $\overline{k}=4001{,}5$ terhadap 4000, sehingga putaran tangan tidak lagi wajib.
+
+\subsection{Titik nol dan batas rel}
+Semua langkah ini dilakukan dengan daya motor mati (\kode{C.REL\_MANUAL = true}). Sebelumnya, dua tanda (selotip) ditempel di rel, masing-masing $X_t$~cm di kiri dan kanan titik tengah rel, diukur dengan penggaris atau meteran. $X_t$ dipilih sehingga cart terasa licin saat didorong tangan di antara kedua tanda.
+\begin{enumerate}
+\item Cart didorong tangan ke ujung A sampai mentok: $x=0$ (\kode{REFX}).
+\item Cart digeser ke tanda A, tanda B, lalu tanda A lagi; count di tiap tanda dibaca ($c_A$, $c_B$, $c_A'$).
+\item Batas aman langsung diambil dari tanda: $x_{\mathrm{aman},A}=\tfrac12(c_A+c_A')$, $x_{\mathrm{aman},B}=c_B$.
+\end{enumerate}
+Lalu
+\begin{equation}
+x_{\mathrm{ref}}=\frac{x_{\mathrm{aman},A}+x_{\mathrm{aman},B}}{2},\qquad X=\frac{x_{\mathrm{aman},B}-x_{\mathrm{aman},A}}{2} \label{eq:rel}
+\end{equation}
+Program menolak dan meminta ulang jika $c_B\le\max(c_A,c_A')$ (label A/B tertukar), jika $c_A<0$, atau jika $x_{\mathrm{aman},B}-x_{\mathrm{aman},A}<200$ count. Selisih $c_A'-c_A$ menunjukkan pengulangan baca tanda dan count yang hilang.
+
+Karena jarak antar tanda diketahui ($2X_t$), tanda juga memberi skala cart hasil ukur:
+\begin{equation}
+k_{x,\mathrm{tanda}}=\frac{2X_t}{x_{\mathrm{aman},B}-x_{\mathrm{aman},A}}\ \text{[m/count]} \label{eq:kxtanda}
+\end{equation}
+yang dibandingkan dengan skala yang dipakai (Subbab~\ref{sec:kopling}).
+
+\textbf{Cara lama} (\kode{C.REL\_MANUAL = false}): motor mendorong cart dengan duty~1 ke ujung A dan B sampai macet di pembatas, lalu batas aman ditetapkan 5\% panjang rel ke dalam dari tiap ujung (\kode{C.MARGIN}). Cara ini tidak dipakai lagi sebagai bawaan karena pada sesi 6~Des cart sudah macet di titik berat di tengah rel, sehingga ``ujung'' yang ditemukan salah.
+
+\subsection{Tanda $x$ dan $\theta$}
+Duty positif harus menggerakkan cart ke $+x$; jika tidak, tanda motor dibalik di program. Lalu cart didorong singkat ke $+x$ dan $-x$: batang yang menggantung harus tertinggal ke arah sebaliknya, yaitu $\ddot\theta(0)=-c\,\ddot x(0)$ dengan $c>0$. Tanda ini diperiksa lagi dari data uji step (Subbab~\ref{sec:kopling}).
+
+%======================================================================
+\section{Ayunan bebas: $\omega$, $b$, $f_p$, $b_2$}\label{sec:ayun}
+
+\textbf{Uji.} Cart memompa ayunan sampai amplitudo target \textbf{12°, 30°, dan 50°} (2 ulangan masing-masing), lalu direm, dan ayunan bebas direkam 20~s. Data dibuang jika cart bergeser lebih dari 0,5~mm (atau 0,5\% daerah aman jika skala $x$ belum ada), karena model ayunan mengandaikan poros diam ($\ddot x=0$). Untuk uji manual (menu~5), cart diklem dengan daya motor mati.
+
+\textbf{Pemotongan data.} Setengah ayunan pertama dibuang. Yang dipakai adalah dari persilangan nol kedua sampai amplitudo turun di bawah 1,5° atau paling banyak 12 siklus, dan minimal 3 siklus. Periode tiap siklus dicetak agar siklus yang terlewat langsung terlihat.
+
+\textbf{Model dan fit.} Dengan $\ddot x=0$, (1.19) menjadi
+\begin{equation}
+\ddot\theta=-\omega^2\sin\theta-b\dot\theta-f_p\tanh(\dot\theta/0{,}02)-b_{2,id}\dot\theta|\dot\theta| \label{eq:ayun}
+\end{equation}
+Persamaan ini diintegrasikan dengan Runge--Kutta orde 4 pada langkah 4~ms. Parameter $\mathbf p=[\omega,b,f_p,\theta_0,\dot\theta_0,\theta_{\mathrm{off}}]$ dicari dengan Nelder--Mead [2] yang meminimumkan
+\begin{equation}
+J(\mathbf p)=\frac1N\sum_{k=1}^{N}\big(\theta_{\mathrm{model}}(t_k;\mathbf p)-\theta_k\big)^2 \label{eq:sse}
+\end{equation}
+Tebakan awal: $\omega_0=2\pi/\overline{T}$ dari periode rata-rata, dan $b_0=2\ln(A_1/A_2)/t_{\mathrm{total}}$ dari penurunan puncak. $\theta_{\mathrm{off}}$ menyerap pergeseran titik diam akibat gesekan.
+
+Fit \textbf{seluruh titik data} dipakai, bukan hanya puncak (logarithmic decrement), karena model nonlinear \eqref{eq:ayun} memisahkan redaman viskos (penurunan eksponensial) dari Coulomb (penurunan linear), sedangkan penurunan puncak saja tidak bisa.
+
+\textbf{Redaman bergantung amplitudo.} Jika ada $\geq3$ ayunan dengan amplitudo terbesar $\geq20^\circ$ dan $\geq2\times$ amplitudo terkecil, satu model bersama untuk semua ayunan difit dua kali: tanpa $b_2$ (2 parameter bersama) dan dengan $b_2$ (3 parameter bersama). Kondisi awal tiap ayunan di atas 20° diambil dari fit per ayunan yang sudah memuat $b_2$, dan dipakai beberapa titik awal pencarian. Dengan $\mathrm{AIC}=N\ln(\mathrm{SSE}/N)+2k$ [3], $b_2$ dipakai hanya jika
+\begin{equation}
+\mathrm{AIC}_2-\mathrm{AIC}_3>10\quad\text{dan}\quad \mathrm{SSE}_3<0{,}9\,\mathrm{SSE}_2 \label{eq:aic}
+\end{equation}
+Syarat kedua ditambahkan karena sampel yang berurutan saling berkorelasi, sehingga AIC saja terlalu mudah memilih $b_2$ yang semu. Jika $b_2$ tidak dipakai, $b_2=0$.
+
+\textbf{Layak jika} simpangan baku periode antar siklus $\leq2\%$, model berhimpit dengan data di \kode{ayun.png}, dan $\omega$ antar ulangan mirip. Nilai teori $T=2\pi\sqrt{2L/3g}$ untuk batang seragam hanya pembanding; jangan menggantikan hasil ukur dengan nilai teori.
+
+%======================================================================
+\section{Deadzone mulai bergerak: $u_b$}
+
+\textbf{Uji.} Dari cart diam, duty dinaikkan perlahan (0,13 per detik) sampai cart bergerak 12 count. Ambang 12 count mengabaikan gerak kecil dari backlash dan kelenturan sabuk. $u_b$ adalah duty sesaat sebelum ambang itu. Uji dilakukan 3 kali per arah di tengah rel, lalu di 5 posisi merata di daerah aman dengan 2 ulangan per arah per posisi.
+\begin{equation}
+u_{b,\pm}=\frac1{N_{\mathrm{pos}}}\sum_{j}\overline{u}_{b,\pm}(x_j),\qquad u_{b,\max,\pm}=\max_j\overline{u}_{b,\pm}(x_j) \label{eq:ub}
+\end{equation}
+Setiap posisi diberi bobot sama. Uji yang tidak bergerak sampai batas duty (CAP) \textbf{tidak} ikut rata-rata, sehingga nilainya bisa terlalu kecil. Dalam hal ini program memberi peringatan dan daerah aman perlu dipersempit atau mekanik diperbaiki. Pengaruh posisi diuji dengan leave-one-out dan dipakai hanya jika terbukti.
+
+%======================================================================
+\section{Uji step motor: $K$, $u_c$, $\tau$, tunda}\label{sec:step}
+
+\textbf{Uji.} Kedua arah memakai tingkat duty yang sama:
+\begin{equation}
+u_i=\bar u_b+\lambda_i\,(u_{\mathrm{CAP}}-\bar u_b),\qquad \lambda=[0{,}15,\ 0{,}4,\ 0{,}7,\ 1] \label{eq:level}
+\end{equation}
+dengan $\bar u_b=\max(u_{b,+},u_{b,-})$ dan $u_{\mathrm{CAP}}=1$ (\kode{C.CAP\_STEP}), dibulatkan ke tingkat timer, dari kecil ke besar; tingkat yang sama setelah pembulatan digabung. $u_b$ yang terbesar dipakai agar tingkat terendah tetap menggerakkan cart di kedua arah. Uji dibatalkan jika tersisa kurang dari 3 tingkat atau jarak dua tingkat kurang dari 0,03, karena $K$, $u_c$, $\tau$ lalu tidak terpisah (lihat keterpisahan di bawah). Setiap tingkat diuji 2 kali diakhiri rem dan 1 kali diakhiri coast (motor dilepas). Batas duty (CAP) dinaikkan sementara ke 1 hanya selama uji ini. Rentang sampai duty~1 diambil dari [7]: model yang hanya diidentifikasi pada duty kecil gagal memprediksi swing-up yang memakai duty besar. Firmware tetap mengerem lebih awal jika cart diprediksi melewati batas aman. Sebelum tiap uji, batang ditunggu sampai diam.
+
+\textbf{Model.} Untuk duty konstan $u>u_c$ dari keadaan diam, (1.20) memberi $v(s)=v_{ss}\big(1-e^{-s/\tau}\big)$ dengan $v_{ss}=K(u-u_c)$. Diintegrasikan sekali lagi:
+\begin{equation}
+x(t)=K(u-u_c)\Big[s-\tau\big(1-e^{-s/\tau}\big)\Big],\qquad s=\max(t-t_d,\,0) \label{eq:stepx}
+\end{equation}
+dengan $t_d$ tunda antara perintah dan gerak. Yang difit adalah \textbf{posisi}, bukan kecepatan, karena kecepatan dari encoder sangat terpengaruh kuantisasi. Parameter $[K,u_c,\tau,t_d]$ per arah dicari dengan Nelder--Mead dari 4 titik awal, dengan batas $u_c<\min u_i$ dan $0\le t_d\le100$~ms.
+
+\textbf{Validasi} [1]. Ulangan terakhir tiap kelompok (duty, cara berhenti) tidak ikut fit dan hanya dipakai untuk validasi. Model belum bisa dipercaya jika RMSE validasi lebih dari $2\times$ RMSE fit. $R^2$ yang tinggi saja tidak cukup, karena posisi selalu naik.
+
+\textbf{Keterpisahan parameter.} Dengan hanya dua tingkat duty, $K$ dan $u_c$ bisa saling menukar (garis $v_{ss}$ terhadap $u$ hanya ditentukan dua titik), dan $\tau$ ikut terseret. Program menghitung korelasi parameter dari Jacobian residu $J_r$:
+\begin{equation}
+\Sigma\propto\big(J_r^\top J_r\big)^{-1},\qquad r_{ij}=\frac{\Sigma_{ij}}{\sqrt{\Sigma_{ii}\Sigma_{jj}}} \label{eq:korelasi}
+\end{equation}
+Program memperingatkan jika $|r_{ij}|>0{,}95$. Program juga mencetak RMSE per duty: jika galat sangat berbeda antar duty, gaya per duty tidak konstan dan model orde satu tidak cukup.
+
+\textbf{Jarak berhenti.} Dari uji yang diakhiri rem, program menyarankan waktu berhenti
+\begin{equation}
+T_{\mathrm{STOP}}=\max\!\Big(80\ \text{ms},\ 1{,}5\max\frac{d_{\mathrm{rem}}}{v}+20\ \text{ms}\Big) \label{eq:tstop}
+\end{equation}
+yang dipakai firmware untuk mengerem sebelum batas rel.
+
+%======================================================================
+\section{Coast: gesekan cart dan pembagian $\rho$}\label{sec:coast}
+
+\textbf{Model.} Setelah motor dilepas (duty 0), hanya gesekan yang bekerja [5]:
+\begin{equation}
+\dot v=-f_c-f_vv\quad\Rightarrow\quad v(t)=\Big(v_0+\tfrac{f_c}{f_v}\Big)e^{-f_vt}-\tfrac{f_c}{f_v} \label{eq:coast}
+\end{equation}
+\begin{equation}
+t_h=\frac1{f_v}\ln\!\Big(1+\frac{f_vv_0}{f_c}\Big) \label{eq:th}
+\end{equation}
+\begin{equation}
+x(t)=\Big(v_0+\tfrac{f_c}{f_v}\Big)\frac{1-e^{-f_vs}}{f_v}-\frac{f_c}{f_v}s,\qquad s=\min(t,t_h) \label{eq:coastx}
+\end{equation}
+dengan $t_h$ waktu sampai cart berhenti. $f_c$ dan $f_v$ bersama untuk semua uji coast, sedangkan $v_0$ dicari per uji di $[0{,}7;1{,}3]\times$ kecepatan sesaat sebelum dilepas.
+
+\textbf{Pembagian deadzone.} Dalam model step (1.20), $u_c$ menghasilkan perlambatan $Ku_c/\tau$ (m/s$^2$). Bagian yang berasal dari gesekan sama dengan $f_c$, sehingga
+\begin{equation}
+\rho=\frac{f_c}{\tfrac12\big(K_+u_{c,+}/\tau_++K_-u_{c,-}/\tau_-\big)},\qquad \rho\ \text{dijepit ke}\ [0,1] \label{eq:rho}
+\end{equation}
+$\rho\approx1$ berarti $u_c$ hampir seluruhnya gesekan, sehingga kompensasi mengikuti arah gerak. $\rho\approx0$ berarti $u_c$ dari driver, sehingga kompensasi mengikuti arah input (2.4).
+
+\textbf{Ketidakpastian.} Fase coast biasanya pendek (puluhan sampai ratusan ms), sehingga $f_c$ dan $f_v$ mudah saling menukar [7]. Program menghitung selang $\rho\pm2\,\mathrm{SE}$ dengan jackknife [4]: setiap uji coast dikeluarkan satu per satu, dan
+\begin{equation}
+\mathrm{SE}=\sqrt{\frac{n-1}{n}\sum_{i=1}^{n}\big(\rho_{(i)}-\overline{\rho}_{(\cdot)}\big)^2} \label{eq:jackknife}
+\end{equation}
+$\rho$ dianggap teridentifikasi jika $2\,\mathrm{SE}\leq0{,}2$ dan $-0{,}1\le\rho\le1{,}1$. Jika tidak, nilainya tetap disimpan (model membutuhkannya), tetapi rancangan juga diuji pada kedua ujung selang (\kode{pendulum.variasi}).
+
+%======================================================================
+\section{Kopling cart--batang: $c$ dan skala cart $k_x$}\label{sec:kopling}
+
+Data yang sama dari uji step memperlihatkan batang yang tertinggal saat cart dipercepat. Percepatan dari encoder terlalu berisik untuk dipakai, sehingga (1.19) ditulis ulang dengan variabel bantu $r=\dot\theta+c\cos\theta\,v$:
+\begin{align}
+\dot\theta&=r-c\cos\theta\,v \label{eq:r1}\\
+\dot r&=-\omega^2\sin\theta-b\dot\theta-f_p\operatorname{sign}\dot\theta-c\sin\theta\,\dot\theta\,v \label{eq:r2}
+\end{align}
+Suku $c\cos\theta\,\ddot x$ di $\dot r$ saling meniadakan, sehingga yang diperlukan hanya kecepatan cart $v$ (dari posisi yang dihaluskan Savitzky--Golay). Dengan $\omega$, $b$, $f_p$ dari ayunan, satu parameter $c$ dicari per uji (\kode{fminbnd} di $c<0$ dan $c>0$ secara terpisah), lalu diambil mediannya. Uji dipakai hanya jika batang diam ($<0{,}5^\circ$) selama 90~ms sebelum step.
+
+\textbf{Tanda.} $c\le0$ berarti tanda $x$ dan $\theta$ tidak cocok, dan balancing tidak boleh dicoba, apa pun sumber skala cart.
+
+\textbf{Skala cart $k_x$.} \kode{identifikasi} memakai sumber pertama yang tersedia:
+\begin{enumerate}
+\item \textbf{Penggaris} (menu~3 \kode{lab\_kalibrasi}): garis lurus mm terhadap count dari minimal 5 posisi.
+\item \textbf{Spesifikasi} (bawaan): encoder cart $N_x=600$~P/R dibaca x4, di poros pulley HTD~5M dengan $z=20$ gigi (pitch $p=5$~mm). Satu putaran pulley menggerakkan sabuk, dan cart, sejauh $zp=100$~mm, sehingga
+\begin{equation}
+k_x=\frac{z\,p}{4N_x}=\frac{20\cdot5\ \text{mm}}{2400}=0{,}0417\ \text{mm/count}\quad(24\ \text{count/mm}) \label{eq:kxspek}
+\end{equation}
+\item \textbf{Kopling}, hanya jika kedua sumber di atas tidak ada. Untuk benda kaku yang berayun pada poros berlaku tepat $c=ml/J_p=\omega^2/g$ (1.18). $\omega$ berasal dari \emph{periode} ayunan, sehingga tidak bergantung skala apa pun. Fit dengan $x$ dalam count memberi $c$ dalam rad/count, sehingga
+\begin{equation}
+k_x\ [\text{m/count}]=\frac{c\ [\text{rad/count}]}{\omega^2/g\ [\text{rad/m}]} \label{eq:kx}
+\end{equation}
+Dalam hal ini besar $c$ tidak bisa lagi dipakai sebagai pemeriksa, karena sudah dipakai untuk menghitung $k_x$.
+\end{enumerate}
+
+\textbf{Dua pemeriksa independen} (jika skala dari penggaris atau spesifikasi):
+\begin{itemize}
+\item \textbf{Kopling:} $c$ dalam rad/m dibandingkan dengan $\omega^2/g$; selisih harus $\le10\%$. Pemeriksa ini memakai fisika batang, bukan geometri pulley.
+\item \textbf{Jarak tanda} \eqref{eq:kxtanda}: rasio $k_x/k_{x,\mathrm{tanda}}$ harus dalam 5\% untuk skala spesifikasi (selisih satu gigi pulley dari 20 adalah 5\%, sehingga jumlah gigi yang salah langsung terlihat), atau 10\% untuk skala kopling.
+\end{itemize}
+
+\textbf{Urutan pengolahan.} Skala sudut dan skala penggaris/spesifikasi dibaca lebih dulu. Lalu ayunan dan kopling diolah (kopling memberi $k_x$ jika belum ada), kemudian rel, deadzone, step, dan coast diolah dalam meter. Pemeriksa jarak tanda dijalankan di tahap rel.
+
+%======================================================================
+\section{Dari besaran terukur ke parameter fisik}\label{sec:konversi}
+
+\begin{center}
+\begin{tabularx}{\textwidth}{@{}P{3.2cm} P{5.4cm} L@{}}
+\toprule
+Parameter & Rumus & Asal \\
+\midrule
+$M_p$ & $M+m$ & timbangan; $J_m/r^2$ tidak terpisah \\
+$J_p$ & $mgl/\omega^2$ & (1.18) dengan $\omega$ dari ayunan \\
+$b_\theta$, $T_k$, $b_2$ & $b\,J_p$, $f_p\,J_p$, $b_{2,id}\,J_p$ & ayunan \\
+$k_{u,\pm}$ & $M_pK_\pm/\tau_\pm$ & (1.20) dibandingkan dengan baris cart (1.15) \\
+$b_{eq,\pm}$ & $M_p/\tau_\pm$ & sama \\
+$F_{k,\pm}$ & $k_{u,\pm}\,\rho\,u_{c,\pm}$ & (1.11) \\
+$u_{dz,\pm}$ & $(1-\rho)\,u_{c,\pm}$ & (1.11) \\
+$b_x$, $F_{k,\mathrm{lepas}}$ & $M_pf_v$, $M_pf_c$ & coast \\
+$k_u$, $b_{eq}$ & rata-rata dua arah & (2.6) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Pemeriksa silang: $J_p$ dibandingkan dengan $mL^2/3$ (batang seragam), dan $ml/J_p$ dengan $c$ terukur jika skala dari penggaris atau spesifikasi. $\Delta=M_pJ_p-(ml)^2\le0$ ditolak sebagai data yang tidak konsisten.
+
+\textbf{Catatan kesetaraan.} Persamaan cart saja dari (1.15), $M_p\dot v=k_uu-b_{eq}v-k_u\rho u_c-k_u(1-\rho)u_c$, sama persis dengan (1.20). Jadi hasil uji step berlaku untuk model dua arah, dengan satu batasan: uji dilakukan dengan batang menggantung, sehingga reaksi kecil batang ikut tercampur di data step.
+
+%======================================================================
+\section{Pemeriksaan kode pada data sintetis}
+
+\kode{identifikasi} diuji pada data buatan dengan nilai sebenarnya diketahui. Hasilnya menunjukkan bahwa kodenya benar, bukan bahwa alatnya sudah terukur:
+\begin{itemize}
+\item $\omega$ kembali tepat (6,8000 terhadap 6,800 rad/s); $K$, $u_c$, $\tau$ kembali tepat untuk 4 tingkat duty;
+\item $\rho=0{,}67$ terhadap 0,667, selang jackknife 0,66--0,67;
+\item dengan $b_2$ sebenarnya 0,15, estimasi awal hanya 0,057 karena kondisi awal tiap ayunan besar salah. Setelah kondisi awal diambil dari fit per ayunan yang memuat $b_2$ dan pencarian dimulai dari beberapa titik, hasilnya 0,143;
+\item AIC saja memilih $b_2$ walaupun data dibuat tanpa $b_2$; syarat penurunan SSE di \eqref{eq:aic} mencegahnya.
+\end{itemize}
+
+%======================================================================
+\section{Parameter yang perlu disesuaikan jika alat tidak sesuai simulasi}
+
+\begin{longtable}{@{}P{4.2cm} P{4.0cm} P{7.2cm}@{}}
+\toprule
+Gejala & Parameter / uji yang dicurigai & Tindakan \\
+\midrule
+\endhead
+Balancing lebih lambat/agresif dari simulasi & $k_u$ (via $K$, $\tau$) & Ukur tegangan catu saat berbeban; ulangi uji step di sesi baru. Jangan campur data dengan tegangan berbeda \\
+Korelasi $K$--$u_c$ $>0{,}95$ & rentang duty step terlalu sempit & Pastikan 4 tingkat sampai duty~1 benar-benar terjadi (tidak dipotong batas rel); perpanjang rel aman jika mungkin \\
+RMSE validasi $>2\times$ fit & model orde satu tidak cukup, atau mekanik berubah & Periksa \kode{motor.png}: jika galat bergantung posisi, gesekan sepanjang rel tidak rata (perbaiki mekanik) \\
+Cart bergetar saat diam / tersendat saat berbalik & $u_b$, $u_c$, $\rho$ & Ulangi deadzone di 5 posisi; jika $\rho$ belum teridentifikasi, perpanjang coast (duty lebih tinggi, ruang berhenti cukup) \\
+Beberapa titik deadzone TIDAK BERGERAK & rel macet di sebagian daerah & Pasang tanda rel lebih ke dalam (kecilkan $X_t$) atau perbaiki rel \\
+Swing-up kurang/lebih energi dari simulasi & $b$, $f_p$, $b_2$ & Pastikan ayunan 30° dan 50° tidak terpotong batas rel saat memompa; ulangi ayunan \\
+Periode ayunan berbeda antar ulangan $>2\%$ & cart ikut bergeser saat ayunan, atau ada siklus terlewat & Periksa rem/klem; lihat periode per siklus di keluaran \\
+Posisi cart salah skala (jarak di layar $\neq$ jarak nyata) & $k_x$: jumlah gigi pulley, encoder tidak di poros pulley, sabuk loncat gigi & Lihat rasio jarak tanda \eqref{eq:kxtanda} dan rasio $c/(\omega^2/g)$. Jika keduanya meleset ke arah yang sama, hitung ulang gigi pulley (\kode{C.SPEK\_PULLEY\_GIGI}) atau ukur dengan penggaris (menu~3) \\
+Rasio jarak tanda meleset tetapi $c/(\omega^2/g)$ cocok & jarak tanda & Ukur ulang $X_t$ dari bagian cart yang sama di kedua tanda \\
+Skala sudut dari putaran tangan berbeda $>1\%$ dari $4N_\theta$ & encoder batang & Periksa kabel encoder dan transisi ilegal; jangan pakai skala tangan sebelum penyebabnya jelas \\
+$c\le0$ & tanda $x$ atau $\theta$ & Jangan lanjut; ulangi di sesi baru (tanda diuji otomatis) \\
+Cart melewati batas aman saat uji & $T_{\mathrm{STOP}}$ \eqref{eq:tstop} & Pakai nilai saran dari data duty tertinggi; jangan menurunkannya dari data duty rendah \\
+$J_p$ jauh dari $mL^2/3$ & $l$, $m$, atau bagian lain yang ikut berputar & Ulangi uji titik seimbang $l$; jangan ganti $\omega$ dengan teori \\
+\bottomrule
+\end{longtable}
+
+%======================================================================
+\section{Peta persamaan ke kode}
+
+\begin{tabularx}{\textwidth}{@{}P{5.2cm} L@{}}
+\toprule
+Persamaan & Kode (\kode{matlab/identifikasi.m} kecuali disebut lain) \\
+\midrule
+\eqref{eq:ktheta}--\eqref{eq:kthetatangan} skala sudut & \kode{skala}, \kode{skala\_sudut\_auto}; \kode{auto\_kalibrasi.m} (\kode{nol\_sudut}, \kode{C.SPEK\_PENDULUM\_PPR}, \kode{C.CEK\_SUDUT\_TANGAN}) \\
+\eqref{eq:rel}--\eqref{eq:kxtanda} rel dan skala tanda & \kode{rel}; \kode{auto\_kalibrasi.m} (\kode{rel\_manual}, \kode{C.REL\_MANUAL}) \\
+\eqref{eq:kxspek} skala cart & \kode{skala}; \kode{auto\_kalibrasi.m} (\kode{C.SPEK\_CART\_PPR}, \kode{C.SPEK\_PULLEY\_GIGI}, \kode{C.SPEK\_PITCH\_MM}) \\
+\eqref{eq:ayun}--\eqref{eq:aic} ayunan & \kode{ayun}, \kode{potong\_ayun}, \kode{sim\_ayun}, \kode{redaman\_amplitudo} \\
+\eqref{eq:ub} deadzone & \kode{deadzone}, \kode{loo} \\
+\eqref{eq:level} tingkat duty & \kode{auto\_kalibrasi.m} (\kode{C.LEVEL\_STEP}, \kode{C.CAP\_STEP}) \\
+\eqref{eq:stepx}--\eqref{eq:korelasi} step & \kode{motor}, \kode{model\_motor}, \kode{korelasi\_motor} \\
+\eqref{eq:tstop}--\eqref{eq:jackknife} rem dan coast & \kode{berhenti}, \kode{model\_lepas} \\
+\eqref{eq:r1}--\eqref{eq:kx} kopling & \kode{kopling}, \kode{sim\_kopling} \\
+Subbab~\ref{sec:konversi} konversi & \kode{matlab/+pendulum/fisik.m} \\
+\bottomrule
+\end{tabularx}
+
+\end{document}
