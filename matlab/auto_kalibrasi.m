@@ -23,8 +23,8 @@ function auto_kalibrasi(port, sesi)
 % Menu lama (lab_kalibrasi) tetap bisa dipakai untuk mengulang satu uji saja.
 
 % ---------------- Nilai yang DITETAPKAN tim (bukan hasil ukur) ----------------
-C.CAP = 0.47;            % duty maksimum awal (sama dengan bawaan firmware)
-C.CAP_MAKS = 0.70;       % CAP boleh dinaikkan sampai sini, dengan persetujuan, jika cart tidak bergerak
+C.CAP = 1.0;             % duty maksimum (keputusan tim 9 Des 2026: tanpa batas; bawaan firmware 0,47)
+C.CAP_MAKS = 1.0;        % CAP boleh dinaikkan sampai sini, dengan persetujuan, jika cart tidak bergerak
 C.TSTOP_MS = 150;        % perkiraan waktu berhenti (bawaan firmware); identifikasi memberi saran
 % Spesifikasi alat (label/foto, 6 Des 2026). Firmware membaca encoder x4.
 C.SPEK_PENDULUM_PPR = 1000; % encoder batang
@@ -618,7 +618,16 @@ function ke(a, tujuan, D)
 [cx, ~] = a.posisi();
 if abs(cx - tujuan) < 15, return; end
 d = D((tujuan < cx) + 1);
-h = uji(a, sprintf('KE %d %.4f 15000', tujuan, d), 30);
+cap = a.status().cap;
+% Titik berat (gesekan lebih besar dari u_b di tengah): jika MACET, coba lagi dengan duty
+% +0,1 sampai CAP (9 Des 2026: pindah ke 398 count macet pada duty 0,561).
+while true
+    h = uji(a, sprintf('KE %d %.4f 15000', tujuan, d), 30);
+    if h.stop || ~strcmp(h.alasan, 'MACET') || d >= cap - 1e-6, break; end
+    d = min(d + 0.10, cap);
+    fprintf('  Macet di titik berat; coba lagi dengan duty %.3f.\n', d);
+    pause(0.3);
+end
 if h.stop || ~any(strcmp(h.alasan, {'SAMPAI', 'BATAS_PREDIKSI'}))
     if strcmp(h.alasan, 'MACET')
         fprintf(2, '  Cart tidak bisa bergerak. Jika terjepit di ujung: MATIKAN daya, lepaskan dengan tangan.\n');
