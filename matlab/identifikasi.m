@@ -133,16 +133,16 @@ punyaSpek = all(isfield(k, {'spek_cart_ppr', 'spek_pulley_gigi', 'spek_pitch_mm'
 if punyaSpek
     % Encoder x4 di pulley yang dililit belt: satu putaran = gigi*pitch mm gerak belt = gerak cart.
     mpc = k.spek_pulley_gigi*k.spek_pitch_mm/1000/(4*k.spek_cart_ppr);
+    % Aturan tetap (keputusan tim 9 Des 2026): skala spesifikasi selalu dipakai.
+    % Data penggaris (jika ada) dan kopling hanya pembanding.
     if isfield(P, 'm_per_count')
-        fprintf('Cart : spesifikasi %d P/R, pulley %dT x %g mm = %.4e m/count (rasio penggaris/spesifikasi %.3f)\n', ...
-            k.spek_cart_ppr, k.spek_pulley_gigi, k.spek_pitch_mm, mpc, P.m_per_count/mpc);
-    else
-        P.m_per_count = mpc;
-        P.m_per_count_sumber = 'spesifikasi';
-        fprintf('Cart : dari spesifikasi, encoder %d P/R x4, pulley %dT x %g mm = %.4e m/count (%.2f count/mm)\n', ...
-            k.spek_cart_ppr, k.spek_pulley_gigi, k.spek_pitch_mm, mpc, 1e-3/mpc);
-        fprintf('       Kopling (c ukur vs w^2/g) dan jarak tanda menjadi pemeriksa.\n');
+        fprintf('       pembanding: penggaris/spesifikasi = %.3f (penggaris TIDAK dipakai)\n', P.m_per_count/mpc);
     end
+    P.m_per_count = mpc;
+    P.m_per_count_sumber = 'spesifikasi';
+    fprintf('Cart : dari spesifikasi, encoder %d P/R x4, pulley %dT x %g mm = %.4e m/count (%.2f count/mm)\n', ...
+        k.spek_cart_ppr, k.spek_pulley_gigi, k.spek_pitch_mm, mpc, 1e-3/mpc);
+    fprintf('       Kopling (c ukur vs w^2/g) menjadi pemeriksa.\n');
 elseif ~isfield(P, 'm_per_count')
     fprintf('Cart : tanpa data penggaris/spesifikasi, skala dihitung dari kopling cart-batang (lihat bawah)\n');
 end
@@ -299,7 +299,10 @@ if any(strcmp(D.nama, 'ujung_B'))                 % menu 2 (manual)
     P.panjang_rel = ambil('ujung_B');
     fprintf('Total %.1f mm, daerah aman %.1f..%.1f mm (+/-%.1f mm dari tengah)\n', ...
         1e3*[P.panjang_rel, P.x_min, P.x_max, (P.x_max-P.x_min)/2]);
-elseif any(strcmp(D.nama, 'tanda_A'))             % auto_kalibrasi, REL_MANUAL: dua tanda +/-X cm
+elseif any(strcmp(D.nama, 'tengah'))              % auto_kalibrasi, REL_MANUAL (sejak 9 Des): tengah +/- X cm
+    fprintf('Daerah aman: tengah %.1f mm dari ujung A, batas %.1f..%.1f mm (+/-%.1f mm dari tengah)\n', ...
+        1e3*[ambil('tengah'), P.x_min, P.x_max, (P.x_max-P.x_min)/2]);
+elseif any(strcmp(D.nama, 'tanda_A'))             % sesi 9 Des pagi: dua tanda +/-X cm (cara lama)
     fprintf('Daerah aman dari tanda: %.1f..%.1f mm (+/-%.1f mm dari tengah)\n', ...
         1e3*[P.x_min, P.x_max, (P.x_max-P.x_min)/2]);
     fprintf('Pengulangan tanda A: %.2f dan %.2f mm\n', 1e3*ambil('tanda_A'), 1e3*ambil('tanda_A_ulang'));

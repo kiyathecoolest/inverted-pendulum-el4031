@@ -1,5 +1,17 @@
 # Swing-Up dan Balancing Inverted Pendulum (ESP32, MATLAB)
 
+**Daftar isi**
+
+- [Struktur folder](#struktur-folder)
+- [Konvensi](#konvensi)
+- [Pin ESP32](#pin-esp32)
+- [Cara pakai](#cara-pakai)
+- [Jika uji gagal: nilai yang bisa diubah](#jika-uji-gagal-nilai-yang-bisa-diubah)
+  - [Kalibrasi (`auto_kalibrasi`)](#kalibrasi-auto_kalibrasi)
+  - [Kendali (`lab_kendali`)](#kendali-lab_kendali)
+- [Aturan data](#aturan-data)
+- [Arsip versi lama](#arsip-versi-lama)
+
 Tugas Besar EL4031 Sistem Kendali Multivariabel. Targetnya adalah mengayunkan pendulum dari posisi menggantung sampai tegak (**swing-up**), lalu menjaganya tetap seimbang (**balancing**) di rel yang pendek. Ada dua pengendali yang dibandingkan:
 
 - **C1:** DLQR dengan kecepatan dari turunan encoder yang difilter (EMA).
@@ -104,6 +116,58 @@ Menu berjalan di Command Window. Selama setiap uji, jendela grafik menampilkan s
    ```
 
 Untuk mencoba simulasi sebelum ada data, jalankan `simulasi_swingup('contoh')`. Semua angkanya **karangan**, jadi jangan dipakai untuk alat atau laporan.
+
+## Jika uji gagal: nilai yang bisa diubah
+
+Nilai disebut dengan **namanya**, bukan nomor baris, karena nomor baris berubah setiap kali file diedit. Cari namanya dengan Ctrl+F.
+
+- MATLAB kalibrasi: blok `C.*` di awal [matlab/auto_kalibrasi.m](matlab/auto_kalibrasi.m) ("Nilai yang DITETAPKAN tim").
+- Firmware kalibrasi: blok `constexpr` di awal [firmware/kalibrasi/kalibrasi.ino](firmware/kalibrasi/kalibrasi.ino).
+- Firmware kendali: blok `constexpr` di awal [firmware/kendali/kendali.ino](firmware/kendali/kendali.ino). **Jangan edit `parameter.h` dengan tangan**; file itu dibuat ulang oleh `ekspor_parameter`.
+
+> **Pengaman, jangan dilonggarkan supaya uji "lolos":** `HEARTBEAT_MS`, `TELAT_US`, `MACET_MS`, `MACET_COUNT`, `C.TSTOP_MS`, `JATUH_RAD`, `ENERGI_MAKS`, `ILEGAL_MAKS`. Semuanya menghentikan motor saat ada yang salah. Jika salah satunya sering muncul, cari penyebabnya (mekanik, kabel, laptop) dan diskusikan dengan tim sebelum mengubahnya. Setelah mengubah firmware, upload ulang. Jika **perintah** serial firmware kalibrasi diubah, naikkan `VERSI` (ino) dan `VERSI_FIRMWARE` (`auto_kalibrasi.m`) bersama-sama.
+
+### Kalibrasi (`auto_kalibrasi`)
+
+| Pesan / alasan | Penyebab yang mungkin | Yang bisa diubah | Catatan |
+|---|---|---|---|
+| `Firmware kalibrasi di ESP32 ... butuh versi N` | Firmware lama di ESP32 | Tidak ada; upload ulang `kalibrasi.ino` dari repo yang sudah di-pull | — |
+| `Cart tidak bergerak sampai CAP ...` (uji arah atau deadzone) | Duty mulai bergerak $u_b$ di atas CAP; daya motor mati; jumper ENA | `C.CAP_MAKS`; `C.CAP` untuk mulai lebih tinggi (tanpa banyak pertanyaan y/t) | Alat 2 (9 Des) baru bergerak di duty ≈ 0,66, dekat `C.CAP_MAKS` 0,70. Menaikkan CAP adalah keputusan tim: cart menabrak lebih keras jika ada yang salah |
+| `Motor terbalik di kedua arah` | Kabel motor terbalik | Otomatis: tanda motor dibalik lalu diuji ulang. Manual: `a.tanya('SIGN M 1')` di awal `auto_kalibrasi.m` menjadi `SIGN M -1`, atau tukar kabel motor | Sebelum 9 Des, uji ulang setelah dibalik tidak jalan jika CAP sudah dinaikkan dua kali (bug, sudah diperbaiki) |
+| `GAGAL: kedua arah tidak konsisten` / `arah masih salah setelah tanda motor dibalik` | Driver, IN1/IN2, atau encoder cart | Tidak di kode. Cek wiring; pin ada di `IN1`, `IN2`, `ENA`, `ENCB1`, `ENCB2` (ino) | Jika pin diubah, ubah juga di `kendali.ino` |
+| `Duty gerak ... butuh CAP lebih tinggi` / `CAP ... terlalu dekat dengan u_b` | Duty pindah posisi = $u_b$ + `C.TAMBAH_DUTY` melebihi CAP | `C.CAP_MAKS`, `C.TAMBAH_DUTY` | Duty gerak harus ≥ $u_b$ + 0,03, kalau tidak cart tersendat |
+| `Count tidak bertambah dari ujung A ke tengah` (langkah 1c) | Label ujung A/B tertukar | Tidak ada; titik nol diambil dari ujung seberangnya | — |
+| `Batas A ... melewati ujung A` (langkah 1c) | X terlalu besar untuk posisi tengah itu | `C.REL_SETENGAH_CM` lebih kecil (atau jawab X lebih kecil), atau geser tengah menjauhi ujung A | Batas B **tidak** diperiksa program: pastikan sendiri tengah + X masih di dalam rel |
+| Lebar daerah aman | Keputusan tim | `C.REL_SETENGAH_CM` (cm, dari tengah ke tiap sisi). `[]` = ditanyakan | Skala tetap 24 count/mm dari `C.SPEK_*`; tanpa tanda di rel |
+| Skala cart alat lain berbeda | Encoder/pulley lain | `C.SPEK_CART_PPR`, `C.SPEK_PULLEY_GIGI`, `C.SPEK_PITCH_MM` | Skala spesifikasi selalu dipakai; penggaris hanya pembanding |
+| Deadzone sepanjang rel: `TIDAK bergerak sampai CAP` di suatu posisi | Titik berat di rel | X lebih kecil; `C.DZ_JARAK_BATAS`, `C.DZ_POSISI`; atau `C.CAP_MAKS` | Lebih baik rel/belt/roda diperbaiki dulu |
+| `HEARTBEAT_PUTUS` | Laptop telat mengirim heartbeat (biasanya karena grafik live) | `C.GRAFIK_LANGSUNG = false`; `C.GAMBAR_MAKS_S`, `C.JEDA_HB_TURUN_S` | `HEARTBEAT_MS` (ino) adalah pengaman |
+| `LOOP_TERLAMBAT` | Loop ESP32 terlambat | Tidak di kode; cek apakah ada kode tambahan/Serial print di firmware | `TELAT_US` adalah pengaman |
+| `MACET` / `MACET_AWAL` | Count cart diam padahal motor menyala: titik berat, encoder cart lepas | Mekanik dulu. `MACET_MS`, `CARI_MACET_MS`, `GESER_MIN` (ino) | Pengaman; jangan dilonggarkan tanpa diskusi |
+| `Duty step ... terlalu rapat` | $u_b$ dekat `C.CAP_STEP` | `C.CAP_STEP`, `C.LEVEL_STEP` | Butuh ≥ 3 level dengan jarak ≥ 0,03 |
+| Uji step sering `BATAS_PREDIKSI`, data pendek | Rel pendek untuk duty tinggi | X lebih besar (jika rel masih licin); `C.STEP_MS` lebih kecil | `C.TSTOP_MS` jangan dikecilkan asal |
+| `Amplitudo ... tidak tercapai dalam 15 s` (ayunan) | Pompa tidak cukup kuat atau rel pendek | `C.AMP_DEG` (amplitudo lebih kecil), `C.N_AYUN` | Duty pompa sudah dinaikkan otomatis per ulangan |
+| `PERIKSA: selisih > 10%` (c ukur vs $\omega^2/g$) | Skala salah, tanda θ, cart bergeser saat ayun, sabuk loncat gigi | Tidak di kode; cek data dan grafik `kopling` | Jangan lanjut ke desain sebelum jelas |
+| Skala sudut perlu dicek ulang | Encoder sudut dicurigai | `C.CEK_SUDUT_TANGAN = true` (putaran tangan) | Bawaan: 4000 count/putaran dari spesifikasi |
+| Ingin batas rel dicari motor | — | `C.REL_MANUAL = false`; lalu `C.MARGIN`, `C.DUTY_REL`, `C.MAKS_LANGKAH_REL`, `C.BERAT_PERSEN` | 6 Des: cara ini berhenti di titik berat, bukan ujung rel |
+
+### Kendali (`lab_kendali`)
+
+Nilai rancangan (gain, swing-up `SW_*`, batas rel, duty teruji) datang dari `simulasi_swingup` → `ekspor_parameter` → `parameter.h`. Untuk mengubahnya, ubah masukan simulasi lalu **ekspor ulang**, bukan edit `parameter.h`.
+
+| Alasan berhenti | Penyebab yang mungkin | Yang bisa diubah | Catatan |
+|---|---|---|---|
+| `PARAMETER_KOSONG`, `SWINGUP_TIDAK_DIIZINKAN`, `BALANCE_TIDAK_DIIZINKAN` | Belum ekspor, atau ekspor mengunci mode yang gagal di simulasi | Kalibrasi/identifikasi ulang, `simulasi_swingup`, `ekspor_parameter` | Kunci ini sengaja; jangan dibuka manual |
+| `BATAS_PREDIKSI` / `BATAS_TERLEWATI` | Swing-up butuh rel lebih panjang dari yang ada | `simulasi_swingup(sumber, X)` dengan setengah rel X (m), lalu ekspor ulang; perintah `REL` hanya bisa mempersempit | Minimal `REL_MIN` (10 mm) |
+| `ENERGI_BERLEBIH` | Swing-up memompa terlalu kuat | Kisi `A`, `kp`, `lead` di `simulasi_swingup`, lalu ekspor ulang | `ENERGI_MAKS` adalah pengaman |
+| `GAGAL_TANGKAP` | Sudut tangkap/zona luncur tidak cocok dengan alat | Kisi sudut tangkap dan zona di `simulasi_swingup`; `GAGAL_TANGKAP_MAKS` (kendali.ino) hanya jumlah percobaan | Cek dulu apakah model cocok dengan data |
+| `JATUH` | Balancing tidak stabil, tanda salah, atau parameter tidak cocok | Rancangan ulang (`kontrol_digital`, `analisis_observer`); `JATUH_RAD` adalah pengaman | — |
+| `TANDA_THETA_SALAH`, `BELUM_CEK_THETA` | Tanda encoder sudut belum/salah dicek | Ulangi menu 1 `lab_kendali` ("Titik nol dan cek tanda") | — |
+| `TIDAK_DIANGKAT` | Balancing angkat manual belum dimulai dalam waktu tunggu | Angkat batang sampai dekat tegak dan diam; syarat di `ANGKAT_RAD`, `ANGKAT_W`, `ANGKAT_MS` | — |
+| `MACET` / `ARAH_SALAH` | Cart tidak bergerak / berlawanan dengan duty | Mekanik dan wiring; `MACET_MS`, `MACET_COUNT` adalah pengaman | — |
+| `ENCODER_ILEGAL` | Lebih dari `ILEGAL_MAKS` transisi ilegal | Kabel/pull-up encoder (maks 3,3 V) | Pengaman |
+| `HEARTBEAT_PUTUS` / `LOOP_TERLAMBAT` | Laptop telat (> 300 ms) / loop ESP32 telat | Tutup program lain, matikan grafik berat; `HEARTBEAT_MS`, `TELAT_US` adalah pengaman | — |
+| `HOME_TIDAK_SAMPAI` | Cart gagal kembali ke tengah | `V_HOME`, `HOME_KP`, `HOME_TOL` (kendali.ino); cek titik berat | — |
 
 ## Aturan data
 

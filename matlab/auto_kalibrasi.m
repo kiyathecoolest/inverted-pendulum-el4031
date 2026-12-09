@@ -8,16 +8,15 @@ function auto_kalibrasi(port, sesi)
 %   a. M, m, L, l   : satu kali timbang/ukur (dilewati jika sudah ada di sesi ini)
 %   b. nol sudut    : batang menggantung diam = theta 0. Skala dari spesifikasi (1000 P/R x4).
 %                     C.CEK_SUDUT_TANGAN = true: skala diukur dengan satu putaran tangan bolak-balik.
-%   c. titik nol x  : dorong cart ke ujung A (sama seperti di lab_kendali), lalu ke tengah.
-%   d. batas rel    : (C.REL_MANUAL = true) tempel dua tanda di rel, X cm di kiri dan kanan titik
-%                     tengah, diukur dengan penggaris/meteran. Dorong cart ke tanda A lalu tanda B.
-%                     Count kedua tanda langsung menjadi batas aman; cart tidak ditabrakkan ke ujung rel.
-%                     Jarak 2X juga memberi skala cart hasil ukur, pembanding skala spesifikasi.
+%   c. nol dan rel  : dorong cart ke ujung A (= 0), lalu ke posisi tengah yang diinginkan.
+%                     (C.REL_MANUAL = true) batas aman = tengah +/- X cm, dengan skala tetap dari
+%                     spesifikasi (24 count/mm). X dari C.REL_SETENGAH_CM, atau ditanyakan jika kosong.
+%                     Tanpa tanda di rel; cart tidak ditabrakkan ke ujung rel.
 % BAGIAN 2 - DAYA MOTOR MENYALA (otomatis, sekitar 18-25 menit)
 %   arah motor -> deadzone -> [cari batas rel jika REL_MANUAL = false] -> deadzone sepanjang daerah aman
 %   -> tanda theta -> uji step -> ayunan
 %   lalu identifikasi() dijalankan. Skala cart (m/count) dari spesifikasi encoder dan pulley
-%   (C.SPEK_*); kopling cart-batang c = omega^2/g dan jarak tanda menjadi pemeriksanya.
+%   (C.SPEK_*), aturan tetap; kopling cart-batang c vs omega^2/g hanya pemeriksa.
 %
 % Satu orang TETAP harus memegang pemutus daya motor selama bagian 2.
 % Berhenti: tombol STOP / SPASI di jendela grafik, Ctrl+C, atau putus daya motor.
@@ -33,8 +32,9 @@ C.SPEK_CART_PPR = 600;      % encoder cart Omron E6B2-CWZ6C
 C.SPEK_PULLEY_GIGI = 20;    % pulley HTD 5M di poros encoder cart (dihitung tim)
 C.SPEK_PITCH_MM = 5;        % HTD 5M
 C.CEK_SUDUT_TANGAN = false; % true = skala sudut diukur dengan putaran tangan (alat 3: 4001,5 vs 4000)
-C.REL_MANUAL = true;    % true = batas aman dari dua tanda +/-X cm (didorong tangan, motor mati).
+C.REL_MANUAL = true;    % true = batas aman = tengah +/- C.REL_SETENGAH_CM (didorong tangan, motor mati).
                          % false = ujung rel dicari motor (cart bisa tersendat di titik berat, 6 Des 2026)
+C.REL_SETENGAH_CM = [];  % setengah lebar daerah aman (cm) dari posisi tengah. [] = ditanyakan saat kalibrasi
 C.MARGIN = 0.05;         % (REL_MANUAL = false) batas aman = 5% panjang rel ke dalam dari tiap ujung (titik macet di pembatas)
 C.BERAT_PERSEN = 0;      % 0 = CARI hanya berhenti saat cart diam (kecepatan 0). 10-90 = juga saat melambat
 C.TAMBAH_DUTY = 0.10;    % duty KE (pindah posisi) per arah = u_b arah itu + nilai ini (dekat u_b cart tersendat)
@@ -104,7 +104,7 @@ else
     kpr = nol_sudut(a, S, 4*C.SPEK_PENDULUM_PPR);
 end
 if C.REL_MANUAL
-    lim = rel_manual(a, S);
+    lim = rel_manual(a, S, C);
 else
     nol_cart(a);
 end
@@ -243,77 +243,62 @@ a.tanya('LIMS');             % batas sementara: 0..jauh. Ujung B dicari otomatis
 disp('  Label ujung tempat titik nol diambil sebagai A. Arah +x = dari A ke B.');
 end
 
-function lim = rel_manual(a, S)
-% Titik nol di ujung A, lalu batas aman = count di dua tanda +/-X cm dari titik tengah rel.
+function lim = rel_manual(a, S, C)
+% Titik nol di ujung A, lalu batas aman = posisi tengah +/- X cm. Skala cart dari spesifikasi
+% (24 count/mm untuk 600 P/R x4, pulley 20T HTD 5M) dipakai sebagai aturan tetap: tanpa tanda.
 % Motor mati: cart didorong tangan, jadi titik berat di rel tidak bisa dikira ujung rel.
-disp(newline + "[c] TITIK NOL DAN BATAS REL - dua tanda di rel, X cm di kiri dan kanan titik tengah");
-disp('  Sebelum lanjut: tempel dua tanda (selotip) di rel, masing-masing X cm dari titik tengah rel,');
-disp('  diukur dengan penggaris/meteran. Pilih X sehingga di antara dua tanda cart terasa licin');
-disp('  saat didorong tangan (tidak ada titik berat). Jarak dibaca dari bagian cart yang sama.');
-k = S.konfig;
-if isfield(k, 'rel_manual_x_cm'), X0 = k.rel_manual_x_cm; else, X0 = []; end
-while true
-    X = alat.angka('  X (cm, jarak tiap tanda dari titik tengah)', X0);
-    if X > 0, break; end
-    disp('  X harus positif.');
+kpmm = 4*C.SPEK_CART_PPR/(C.SPEK_PULLEY_GIGI*C.SPEK_PITCH_MM);   % count/mm
+disp(newline + "[c] TITIK NOL DAN BATAS REL - tengah +/- X cm, skala tetap dari spesifikasi");
+fprintf('  Skala cart: %.2f count/mm (spesifikasi, tidak diukur).\n', kpmm);
+X = C.REL_SETENGAH_CM;
+if isempty(X)
+    k = S.konfig;
+    if isfield(k, 'rel_setengah_cm'), X0 = k.rel_setengah_cm; else, X0 = []; end
+    while true
+        X = alat.angka('  X (cm): setengah lebar daerah aman, dari posisi tengah ke tiap sisi', X0);
+        if X > 0, break; end
+        disp('  X harus positif.');
+    end
+else
+    fprintf('  X = %.1f cm dari C.REL_SETENGAH_CM.\n', X);
 end
+setengah = round(X*10*kpmm);         % count
 while true
     alat.tunggu('Dorong cart pelan ke ujung A sampai mentok, lalu Enter (posisi ini = 0)...');
     a.tanya('REFX');
-    alat.tunggu('Geser cart sampai TANDA A (dekat ujung A), lepaskan, lalu Enter...');
-    cA = a.posisi();
-    alat.tunggu('Geser cart sampai TANDA B (seberang), lepaskan, lalu Enter...');
-    cB = a.posisi();
-    alat.tunggu('Geser cart kembali ke TANDA A, lepaskan, lalu Enter (cek ulang)...');
-    cA2 = a.posisi();
-    fprintf('  tanda A %d count, tanda B %d count, tanda A ulang %d count\n', cA, cB, cA2);
-    if cB <= max(cA, cA2)
-        fprintf(2, ['  Count turun dari A ke B: arah B adalah arah count bertambah, jadi ujung yang\n' ...
-            '  dipakai sebagai A salah. Tukar label A/B (A = ujung seberangnya), lalu ulangi.\n']);
+    alat.tunggu('Geser cart ke posisi TENGAH yang diinginkan, lepaskan, lalu Enter...');
+    c0 = a.posisi();
+    fprintf('  tengah %d count (%.1f mm dari ujung A)\n', c0, c0/kpmm);
+    if c0 <= 0
+        fprintf(2, ['  Count tidak bertambah dari ujung A ke tengah: ujung yang dipakai sebagai A salah.\n' ...
+            '  Tukar label A/B (A = ujung seberangnya), lalu ulangi.\n']);
         continue
     end
-    if min(cA, cA2) < 0
-        fprintf(2, '  Tanda A terbaca negatif (di luar titik nol). Ulangi dari ujung A.\n');
-        continue
-    end
-    lim = [round((cA + cA2)/2), cB];
-    if diff(lim) < 200
-        fprintf(2, '  Daerah antara tanda hanya %d count. Cek tanda dan encoder cart, lalu ulangi.\n', diff(lim));
+    lim = [c0 - setengah, c0 + setengah];
+    if lim(1) < 0
+        fprintf(2, ['  Batas A (%.1f mm) melewati ujung A: X terlalu besar untuk posisi tengah ini.\n' ...
+            '  Geser tengah menjauhi ujung A atau kecilkan X (Ctrl+C, ubah, ulangi).\n'], lim(1)/kpmm);
         continue
     end
     break
 end
-fprintf('  Skala dari tanda: %.2f count/mm (2X = %.1f mm)\n', diff(lim)/(20*X), 20*X);
-if all(isfield(k, {'spek_cart_ppr', 'spek_pulley_gigi', 'spek_pitch_mm'}))
-    spek = 4*k.spek_cart_ppr/(k.spek_pulley_gigi*k.spek_pitch_mm);   % count/mm
-    r = diff(lim)/(20*X)/spek;
-    fprintf('  Skala spesifikasi: %.2f count/mm, rasio tanda/spesifikasi %.3f\n', spek, r);
-    if abs(r - 1) > 0.05
-        fprintf(2, ['  PERIKSA: selisih > 5%%. Ukur ulang jarak tanda, pastikan cart dibaca dari bagian\n' ...
-            '  yang sama di kedua tanda, dan cek jumlah gigi pulley encoder. Ctrl+C untuk mengulang.\n']);
-    end
-end
-fprintf('  Selisih tanda A dan ulangannya: %d count (%.2f mm)\n', cA2 - cA, (cA2 - cA)*20*X/diff(lim));
+fprintf(['  Batas aman: %d .. %d count = %.1f .. %.1f mm dari ujung A (lebar %.1f cm).\n' ...
+    '  PASTIKAN batas B (%.1f mm dari ujung A) masih di dalam rel dan cart licin di seluruh daerah ini.\n'], ...
+    lim, lim/kpmm, 2*X, lim(2)/kpmm);
 a.tanya(sprintf('LIM %d %d', lim(1), lim(2)));
-S.titik('rel', {'nama', 'cx'}, {'tanda_A', cA; 'tanda_B', cB; 'tanda_A_ulang', cA2; ...
-    'aman_A', lim(1); 'aman_B', lim(2)});
-S.simpanKonfig('lim', lim, 'rel_manual_x_cm', X);
-tengah = round(mean(lim));
-tepi = round(diff(lim)/4);               % firmware: uji arah hanya di setengah bagian tengah
-while true
-    alat.tunggu('Geser cart ke TENGAH, di antara dua tanda, lepaskan, lalu Enter...');
-    cx = a.posisi();
-    if abs(cx - tengah) < tepi, break; end
-    fprintf(2, '  Posisi %d count, tengah %d count. Geser lebih dekat ke tengah.\n', cx, tengah);
-end
-fprintf('  Batas aman: %d .. %d count. Label ujung titik nol = A, arah +x = dari A ke B.\n', lim);
+S.titik('rel', {'nama', 'cx'}, {'tengah', c0; 'aman_A', lim(1); 'aman_B', lim(2)});
+S.simpanKonfig('lim', lim, 'rel_setengah_cm', X);
+disp('  Cart sudah di tengah. Label ujung titik nol = A, arah +x = dari A ke B.');
 end
 
 %% ======================= BAGIAN 2 (otomatis) =======================
 function ok = arah_motor(a, S, C)
 disp(newline + "[1] ARAH MOTOR");
 ok = false;
-for percobaan = 1:3
+% Menaikkan CAP tidak dihitung sebagai percobaan (dibatasi C.CAP_MAKS di naik_cap).
+% Setelah tanda motor dibalik, kedua arah selalu diuji ulang (9 Des: dulu percobaan habis).
+dibalik = false;
+while true
     hasil = cell(1, 2);
     arahList = [1 -1];
     for j = 1:2
@@ -342,11 +327,16 @@ for percobaan = 1:3
         fprintf(2, '  GAGAL: kedua arah tidak konsisten. Cek IN1/IN2, driver, dan encoder cart.\n');
         return
     end
+    if dibalik
+        fprintf(2, '  GAGAL: arah masih salah setelah tanda motor dibalik. Cek IN1/IN2 dan encoder cart.\n');
+        return
+    end
     st = a.status();
-    disp('  Motor terbalik di kedua arah. Tanda motor dibalik lewat program.');
+    disp('  Motor terbalik di kedua arah. Tanda motor dibalik lewat program, lalu diuji ulang.');
     a.tanya(sprintf('SIGN M %d', -st.sm));
+    dibalik = true;
+    pause(0.5);
 end
-fprintf(2, '  GAGAL: arah motor belum terbukti.\n');
 end
 
 function ub = deadzone(a, S, C)
