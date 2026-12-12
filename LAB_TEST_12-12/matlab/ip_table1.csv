@@ -1,0 +1,20 @@
+bagian,besaran,simbol,nilai,satuan,sumber
+identifikasi,Panjang lintasan cart,L_rel,27.5,cm,diukur (penggaris; dipakai ip_1)
+identifikasi,Count encoder cart sepanjang rel,N,6001,count,identifikasi [2]
+identifikasi,Resolusi encoder cart,q,45.83,um/count,identifikasi [2]
+identifikasi,Resolusi encoder batang,-,1.571,mrad,spesifikasi encoder
+identifikasi,Tegangan mulai bergerak (kanan),V_S+,5.018,V,identifikasi [3]
+identifikasi,Tegangan mulai bergerak (kiri),V_S-,4.475,V,identifikasi [3]
+identifikasi,Konstanta motor + cart,C,12.96,1/s,identifikasi [4]
+identifikasi,Konstanta waktu motor + cart,tau,77.14,ms,identifikasi [4]
+identifikasi,Gain motor,B,0.8179,m/s^2/V,identifikasi [4]
+identifikasi,Gesek Coulomb (dalam volt),V_F,4.873,V,identifikasi [4]
+identifikasi,Kecepatan tunak per volt,B/C,0.06309,(m/s)/V,identifikasi [4]
+identifikasi,Periode ayunan kecil batang,T0,0.9624,s,identifikasi [5]
+identifikasi,Frekuensi alami kuadrat,w0^2,42.62,1/s^2,identifikasi [5]
+identifikasi,Panjang pendulum ekuivalen,L_eq,0.2302,m,identifikasi [5] (g/w0^2)
+identifikasi,Rasio redaman batang,zeta,0,-,identifikasi [5]
+identifikasi,Redaman batang,d,0,1/s,identifikasi [5]
+Table 1,Pendulum length from pivot to center of mass,l,0.1726,m,identifikasi [5]: 0;75 L_eq (batang seragam)
+Table 1,Acceleration due to gravity,g,9.81,m/s^2,konstanta
+Table 1,Sampling period,Ts,0.005,s,kode (loop 200 Hz)

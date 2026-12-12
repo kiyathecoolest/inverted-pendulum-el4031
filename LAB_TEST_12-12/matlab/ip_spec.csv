@@ -1,0 +1,23 @@
+spesifikasi,satuan,target,LQI,EKF+LQI,status
+pole loop tertutup |z| maks,-,< 1,0.998,-,LULUS
+settling time sudut 2% (linear),s,<= 2.0,1.69,-,LULUS
+overshoot sudut ke sisi lain (linear),%,<= 50,45.4,-,LULUS
+simpangan cart maks koreksi 0.1 rad (linear),cm,<= 8,4.7,-,LULUS
+settling time cart +-0.5 cm (linear),s,<= 3.0,3.21,-,GAGAL
+overshoot step posisi 5 cm (linear),%,<= 10,0,-,LULUS
+settling time step posisi 2% (linear, info),s,-,11.7,-,LULUS
+margin gain bawah,dB,<= -6,-7.86,-,LULUS
+phase margin,deg,>= 45,63.1,-,LULUS
+delay margin,ms,>= 10,67.1,-,LULUS
+balance 15 s tanpa jatuh (nonlinear),1=ya,= 1,1,1,LULUS
+waktu masuk pita sudut dari 0.1 rad,s,<= 1.0,0.08,0.085,LULUS
+error tunak sudut: puncak osilasi,rad,<= 0.05,0.0293,0.0251,LULUS
+error tunak sudut: RMS,rad,-,0.00928,0.0113,LULUS
+error tunak cart: puncak osilasi,cm,<= 6,3.77,3.8,LULUS
+error tunak cart: RMS,cm,-,3.15,2.63,LULUS
+error tunak cart: rata-rata (offset),cm,-,0.486,0.264,LULUS
+puncak sudut setelah toelan,rad,<= 0.1,0.068,0.0277,LULUS
+kembali ke pita sudut setelah toelan,s,<= 1.0,0.485,0,LULUS
+lama tegangan jenuh saat balance,s,<= 0.5,0.16,0.08,LULUS
+swing-up sampai tertangkap,s,<= 15,tidak,tidak,GAGAL
+RMS error estimasi omega (swing-up),rad/s,<= 0.30,0.127,0.127,LULUS

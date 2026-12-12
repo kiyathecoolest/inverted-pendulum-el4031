@@ -1,0 +1,5 @@
+file,balance_ke,mulai_dari,t_mulai_s,lama_s,rms_theta_rad,maks_theta_rad,rms_x_cm,maks_x_cm,maks_u_V,persen_waktu_jenuh
+PERC3_EKF_BALANCE,1,angkat tangan,26.4,16.1,0.0132,0.072,2.38,9.22,12.0,4
+PERC3_EKF_BALANCE,2,angkat tangan,72.4,14.2,0.0163,0.085,2.02,8.80,12.0,6
+PERC3_EKF_SWINGUP,1,swing-up,27.4,10.8,0.0573,0.561,2.86,8.39,12.0,7
+PERC3_EKF_SWINGUP,2,swing-up,42.5,5.4,0.0434,0.282,3.00,9.24,12.0,8

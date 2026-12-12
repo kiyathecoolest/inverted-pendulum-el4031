@@ -1,0 +1,13 @@
+urutan,pesan
+1,[kirim] c
+2,# menunggu batang diam...
+3,# limiter kiri di count -2421 -> tengah di count 579
+4,"# SIAP: kirim s (swing-up) atau b (balance, angkat batang)"
+5,[kirim] s
+6,# >> SWING-UP
+7,# >> BALANCE
+8,# >> batang jatuh (-0.62 rad)
+9,# >> BALANCE
+10,# >> batang jatuh (-0.15 rad)
+11,[kirim] x
+12,# STOP
