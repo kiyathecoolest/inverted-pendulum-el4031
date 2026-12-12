@@ -65,6 +65,7 @@ function h = jalankan(a, S, nama, perintah, ctrl, durasi, batas, motor, tanyaCat
 if nargin < 9, tanyaCatatan = true; end
 st = a.status();
 o = alat.panel_kendali();
+o.langsung = ~motor;   % uji motor: grafik digambar sesudah uji agar heartbeat tidak telat (firmware: 300 ms)
 pesan = containers.Map({10, 9, 3, 8, 4, 5}, {'Home: cart ke tengah, lalu tunggu batang diam...', ...
     ['Menunggu: batang menggantung diam = swing-up, ' ...
     'diangkat ke dekat tegak = balancing'], 'Angkat batang sampai tegak, lalu tahan diam...', ...
@@ -136,6 +137,8 @@ end
 
 % =====================================================================
 function menu_siap(a, ~)
+CT_PUTARAN = 4000;    % count per putaran: encoder sudut 1000 PPR x 4 (spesifikasi)
+NOL_TOL_DEG = 1;      % pilihan desain, di atas sudut henti akibat gesekan poros (~0,3 deg)
 disp(newline + "[1] TITIK NOL DAN CEK TANDA - DAYA MOTOR MATI");
 alat.tunggu('Dorong cart pelan ke ujung A sampai mentok, lalu Enter...');
 a.tanya('REFX');
@@ -147,6 +150,11 @@ if ~(st.min < cx && cx < st.maks)
     disp('  Ulangi menu ini. Jika tetap gagal, cek encoder cart dan parameter.');
     return
 end
+disp('  Mengecek batang diam (jangan disentuh)...');
+if ~batang_diam(a, 60)
+    fprintf(2, '  GAGAL: batang belum diam. Titik nol sudut TIDAK diambil. Ulangi menu ini.\n');
+    return
+end
 a.tanya('ZEROT');
 alat.tunggu('Dorong ujung bawah batang ke arah B sekitar 20-30 derajat dan TAHAN, lalu Enter...');
 try
@@ -155,6 +163,43 @@ try
 catch e
     if ~strcmp(e.identifier, 'alat:Ditolak'), rethrow(e); end
     fprintf(2, '  GAGAL: %s. Cek kabel encoder sudut dan parameter. Motor tetap terkunci.\n', e.message);
+    return
+end
+% Nol sudut yang salah 1 derajat menggeser cart sekitar 30 mm saat balancing (data 10 Des 2026:
+% salah 5 derajat, cart habis rel dalam 0,23 s). Jadi batang harus kembali ke 0 setelah dilepas.
+alat.tunggu('Lepaskan batang, redam ayunannya, lalu JANGAN disentuh. Enter...');
+disp('  Menunggu batang diam...');
+[diam, ct] = batang_diam(a, 60);
+d = (mod(ct + CT_PUTARAN/2, CT_PUTARAN) - CT_PUTARAN/2)*360/CT_PUTARAN;
+if diam && abs(d) <= NOL_TOL_DEG
+    fprintf('  Titik nol sudut BENAR (batang diam terbaca %+.2f deg).\n', d);
+    return
+end
+a.tanya('ZEROT');   % membatalkan cek tanda theta di firmware, sehingga motor terkunci lagi
+if diam
+    fprintf(2, '  GAGAL: batang diam terbaca %+.2f deg, harus 0 +/- %.1f deg. Motor dikunci lagi.\n', d, NOL_TOL_DEG);
+    disp('  Ulangi menu ini. Jika terulang, cek kopling encoder sudut (selip) dan gesekan poros.');
+else
+    fprintf(2, '  GAGAL: batang tidak diam dalam 60 s. Motor dikunci lagi. Ulangi menu ini.\n');
+end
+end
+
+function [diam, ct] = batang_diam(a, batas)
+% Tunggu sampai sudut berubah paling banyak 2 count (0,2 deg) selama 2 s. Jendela 2 s lebih
+% lama dari satu periode ayunan (~0,9 s), jadi titik balik ayunan tidak terbaca sebagai diam.
+t0 = tic; tJ = tic; diam = false;
+[~, ct] = a.posisi();
+lo = ct; hi = ct;
+while toc(t0) < batas
+    pause(0.05);
+    [~, ct] = a.posisi();
+    lo = min(lo, ct); hi = max(hi, ct);
+    if hi - lo > 2
+        lo = ct; hi = ct; tJ = tic;
+    elseif toc(tJ) >= 2
+        diam = true;
+        return
+    end
 end
 end
 

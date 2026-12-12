@@ -91,9 +91,9 @@ Dari folder `matlab` di MATLAB:
 lab_kendali('COM5', '2026-12-05_alat1');
 ```
 
-Setiap uji membuka jendela grafik real-time: posisi cart (dan estimasi), sudut θ (garis ±180° = tegak), kecepatan cart dan sudut (dan estimasi), duty, serta energi swing-up. Baris status menampilkan mode firmware (ANGKAT, LEPAS, SWING, BALANCE, PASCA). Tombol **STOP** / **SPASI** = berhenti, **G** = tandai gangguan; jendela grafik harus aktif. Semua sampel disimpan ke CSV, walaupun grafik hanya menampilkan 10 detik terakhir.
+Setiap uji membuka jendela grafik real-time: posisi cart (dan estimasi), sudut θ (garis ±180° = tegak), kecepatan cart dan sudut (dan estimasi), duty, serta energi swing-up. Baris status menampilkan mode firmware (ANGKAT, LEPAS, SWING, BALANCE, PASCA). Tombol **STOP** / **SPASI** = berhenti, **G** = tandai gangguan; jendela grafik harus aktif. Semua sampel disimpan ke CSV, walaupun grafik hanya menampilkan 10 detik terakhir. Khusus uji yang menyalakan motor (menu 2, 5, 6, 8, 9), garis grafik baru digambar **setelah uji selesai** supaya heartbeat tidak telat; selama uji hanya baris status dan tombol STOP yang aktif.
 
-Titik nol dan pengecekan **hilang setiap ESP32 reset**. Jika itu terjadi, ulangi menu 1 dan 2, lalu atur lagi CAP, AMP, dan rel aman. Karena REFX menjadi dasar semua batas, dorong cart ke ujung A dengan cara yang **sama seperti saat kalibrasi**.
+Titik nol dan pengecekan **hilang setiap ESP32 reset**. Jika itu terjadi, ulangi menu 1 dan 2, lalu atur lagi CAP, AMP, dan rel aman. Karena REFX menjadi dasar semua batas, dorong cart ke ujung A dengan cara yang **sama seperti saat kalibrasi**. Menu 1 menolak titik nol sudut jika batang belum diam, dan setelah cek tanda batang harus dilepas sampai diam: bacaannya harus kembali ke 0 � 1�. Jika tidak, motor dikunci lagi. Pada 10 Des 2026 nol yang salah sekitar 5� membuat balancing gagal dalam 0,23 s.
 
 | Langkah | Menu | Daya motor | Lanjut jika |
 |---|---|---|---|
