@@ -130,7 +130,7 @@ fprintf('Pole observer           : %s\n', mat2str(D.pole_obs, 4));
 if max(abs(eig(A1))) >= 1 || max(abs(eig(A2))) >= 1
     error('Desain tidak stabil. Ubah bobot Q/R, alpha, atau pole observer.');
 end
-phi = P.c*P.v_maks/(P.omega*(1 + P.omega*P.tau));
+phi = P.c*P.v_maks/(P.omega*(1 + P.omega*P.tau_sw));
 fprintf('Batas teoretis sudut awal dari diam (tanpa batas rel): %.1f deg\n', rad2deg(phi));
 end
 

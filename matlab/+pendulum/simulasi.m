@@ -92,7 +92,7 @@ for k = 1:N
     % --- Pindah mode ---
     if ~bal
         xi = phi + wf/P.omega;
-        kap = P.c/(P.omega*(1 + P.omega*P.tau));
+        kap = P.c/(P.omega*(1 + P.omega*P.tau_sw));
         if abs(phi) < S.tangkap && abs(xi - kap*vf) < 0.7*kap*P.v_maks && abs(xm) < 0.9*P.X
             bal = true;
             t_tangkap = t;
@@ -156,37 +156,45 @@ end
 end
 
 function [u, um_eff] = kompensasi(um, v, P)
-% uc dibagi dua: bagian gesekan (rho) mengikuti arah GERAK,
-% bagian driver (1-rho) mengikuti arah INPUT. Transisinya dibuat halus.
-if um >= 0, uc = P.uc_plus; ub = P.ub_plus; else, uc = P.uc_minus; ub = P.ub_minus; end
-halus = max(-1, min(1, um/0.03));
-arah = max(-1, min(1, (v + 0.2*P.K*um)/0.02));
-tambah = uc*(P.rho_gesekan*arah + (1 - P.rho_gesekan)*halus);
-if abs(v) < 0.005 && ub > uc            % dari diam perlu dorongan sebesar ub
-    tambah = tambah + (ub - uc)*halus;
+% Kecepatan perintah um (m/s) -> duty lewat invers peta motor (pendulum.duty_peta).
+% |um| < w_halus: duty naik halus dari 0 supaya tidak meloncat ke titik nol peta.
+% Cart diam: tambah (ub - d0) supaya gesekan statik terlewati (sama dengan hukum lama).
+% um_eff = kecepatan tunak yang benar-benar diberikan duty terbulatkan (untuk observer).
+% Sama persis dengan inti::Kendali::terapkan.
+if um >= 0, D = P.motor_duty_plus; ub = P.ub_plus; else, D = P.motor_duty_minus; ub = P.ub_minus; end
+s = sign(um); if s == 0, s = 1; end
+halus = min(1, abs(um)/P.w_halus);
+d = abs(pendulum.duty_peta(P, s*max(abs(um), P.w_halus)))*halus;
+tambah = 0;
+if abs(v) < 0.005 && ub > D(1)
+    tambah = (ub - D(1))*halus;
 end
-u = pendulum.kuantisasi_duty(um + tambah, P.duty_batas, P.duty_level);
-um_eff = u - tambah;
-if abs(v) < 0.005 && abs(u) < ub, um_eff = 0; end
+u = pendulum.kuantisasi_duty(s*(d + tambah), P.duty_batas, P.duty_level);
+um_eff = 0;
+if abs(u) > tambah
+    um_eff = pendulum.peta_motor(P, sign(u)*(abs(u) - tambah));
+end
+if abs(v) < 0.005 && abs(u) < ub, um_eff = 0; end   % cart masih tertahan gesekan statik
 end
 
 function z = langkah(z, u, G, F, h)
 % Model dua arah (pendulum.fisik): cart dan batang saling memengaruhi.
-%   Mp*x'' + ml*cos(th)*th'' = Fm - Ff*sign(v) + ml*sin(th)*th'^2
+%   Mp*x'' + ml*cos(th)*th'' = Fm + ml*sin(th)*th'^2
 %   ml*cos(th)*x'' + Jp*th'' = h2,  h2 = -b_th*th' - Tk*tanh(th'/0.02) - b2*th'|th'| - mgl*sin(th)
-% th'' dieliminasi: Me*x'' = Fm - Ff*sign(v) + ml*sin(th)*th'^2 - ml*cos(th)*h2/Jp,
-% Me = Mp - (ml cos th)^2/Jp. Redaman cart dihitung setengah implisit (h = 1 ms), lalu batang.
+%   Fm = Mp*(V(u) - v)/T(u) (motor menyala, peta G), Fm = -bx*v - Fk_lepas*sign(v) (coast)
+% th'' dieliminasi: Me*x'' = Fm + ml*sin(th)*th'^2 - ml*cos(th)*h2/Jp, Me = Mp - (ml cos th)^2/Jp.
+% Suku redaman cart dihitung setengah implisit (h = 1 ms), lalu batang.
 % Cart diam dan |u| < ub: gesekan statik menahan cart (x'' = 0), batang berayun di poros diam.
 v = z(2);
 diam = abs(v) < 1e-3;
-if u >= 0, ku = F.ku_plus; beq = F.beq_plus; Fk = F.Fk_plus; udz = F.udz_plus; ub = G.ub_plus;
-else, ku = F.ku_minus; beq = F.beq_minus; Fk = F.Fk_minus; udz = F.udz_minus; ub = G.ub_minus; end
+if u >= 0, ub = G.ub_plus; else, ub = G.ub_minus; end
 st = sin(z(3)); ct = cos(z(3));
 h2 = -F.b_th*z(4) - F.Tk*tanh(z(4)/0.02) - F.b2*z(4)*abs(z(4)) - F.mgl*st;
-if u == 0                                    % motor dilepas (coast): tanpa redaman back-EMF
+if u == 0                                    % motor dilepas (coast)
     dorong = 0; gesek = F.Fk_lepas; b = F.bx;
 else
-    dorong = ku*sign(u)*max(abs(u) - udz, 0); gesek = Fk; b = beq;
+    [Vu, Tu] = pendulum.peta_motor(G, u);
+    dorong = F.Mp*Vu/Tu; gesek = 0; b = F.Mp/Tu;
 end
 if diam && abs(u) < ub
     vb = 0;

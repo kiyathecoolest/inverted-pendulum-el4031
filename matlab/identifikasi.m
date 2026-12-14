@@ -8,14 +8,15 @@ function P = identifikasi(folder)
 %
 % Konvensi: theta = 0 menggantung, +/-pi tegak.
 %   d2theta = -w^2 sin(theta) - b dtheta - fp sign(dtheta) - c cos(theta) d2x
-%   dv      = (K (|u| - uc) - v)/tau   saat motor mendorong, u = duty (-1..1)
-% ub, uc = deadzone dalam duty. Duty diambil dari log (duty timer sebenarnya).
+%   dv      = (V(|u|) sign(u) - v)/T(|u|)   saat motor menyala, u = duty (-1..1)
+% V(d), T(d) = peta tak linear per arah (tabel motor_duty_*, motor_v_*, motor_tau_*), hasil
+% fit setiap uji step. ub = duty saat cart mulai bergerak. Duty diambil dari log (duty timer
+% sebenarnya).
 %
 % Model yang dipakai untuk desain adalah model dua arah (Lagrange), lihat pendulum.fisik:
-% persamaan batang di atas sama persis dengan model itu (c = ml/Jp = w^2/g), dan persamaan
-% cart di atas sama dengan Mp*v' = ku*u - beq*v - Fk untuk ku = Mp*K/tau, beq = Mp/tau.
-% Karena itu nilai K, tau, uc dari data langsung diubah menjadi gaya setelah M, m, l diukur
-% (lab_kalibrasi menu 11).
+% persamaan batang di atas sama persis dengan model itu (c = ml/Jp = w^2/g). Gaya motor pada
+% cart = Mp (V - v)/T (pendulum.peta_motor), sehingga gesekan saat motor menyala sudah
+% termasuk di peta.
 
 P = struct('g', 9.81);
 belum = {};
@@ -94,15 +95,17 @@ if isfield(P, 'L_batang')
     fprintf(' | batang seragam m L^2/3 = %.3e (selisih %.1f%%, pembanding saja)', Jr, 100*(F.Jp/Jr - 1));
 end
 fprintf('\nb_th = %.3e N m s, Tk = %.3e N m, b2 = %.3e N m s^2\n', F.b_th, F.Tk, F.b2);
-fprintf('Arah +: ku = %.3f N/duty, beq = %.3f N s/m, Fk = %.3f N, deadzone driver %.3f duty\n', ...
-    F.ku_plus, F.beq_plus, F.Fk_plus, F.udz_plus);
-fprintf('Arah -: ku = %.3f N/duty, beq = %.3f N s/m, Fk = %.3f N, deadzone driver %.3f duty\n', ...
-    F.ku_minus, F.beq_minus, F.Fk_minus, F.udz_minus);
+for n = {'plus', 'minus'}
+    d = P.(['motor_duty_' n{1}]); v = P.(['motor_v_' n{1}]); tau = P.(['motor_tau_' n{1}]);
+    fprintf('Arah %-5s: gaya motor Mp (V - v)/T; percepatan awal V/T = %s m/s^2 pada duty %s\n', ...
+        n{1}, mat2str((v(2:end)./tau(2:end))', 3), mat2str(d(2:end)', 3));
+end
+fprintf('Linear (rancangan, pendulum.muat_parameter): ku = %.3f N/(m/s), beq = %.3f N s/m\n', F.ku, F.beq);
 fprintf('Coast: bx = %.3f N s/m, Fk_lepas = %.3f N\n', F.bx, F.Fk_lepas);
 if isfield(P, 'c_ukur')
     fprintf('Kopling model ml/Jp = %.3f 1/m vs c ukur = %.3f 1/m (rasio %.3f)\n', F.c, P.c_ukur, P.c_ukur/F.c);
 end
-fprintf('Catatan: K, tau, uc diukur dengan batang menggantung, jadi reaksi batang ikut di data step.\n');
+fprintf('Catatan: peta motor diukur dengan batang menggantung, jadi reaksi batang ikut di data step.\n');
 end
 
 %% ======================= SKALA ENCODER =======================
@@ -673,143 +676,186 @@ r = max(x) - min(x);
 end
 
 %% ======================= MOTOR =======================
+% Peta tak linear (keputusan 9 Des 2026). Data alat2_04 menunjukkan kecepatan tunak tidak linear
+% terhadap duty dan konstanta waktu naik bersama kecepatan (15 ms di duty 0,65 sampai 65 ms di
+% duty 1). Satu set K, uc, tau hanya benar di satu titik kerja, jadi setiap step difit sendiri:
+%   x(t) = V [s - T (1 - exp(-s/T))],  s = t - delay
+% lalu disimpan sebagai tabel per arah: duty -> V (kecepatan tunak) dan duty -> T.
+% Hanya fase percepatan yang dipakai: setelah kecepatan turun > 10% dari puncaknya, cart sedang
+% melewati titik berat, dan perlambatan itu tidak bisa diwakili model orde satu.
 function [P, belum] = motor(P, belum, folder, T, hasil)
-fprintf('\n--- Motor: x(t) = v_ss [s - tau (1 - exp(-s/tau))], s = t - delay, v_ss = K(|u| - uc) ---\n');
-gbr = figure('Visible', 'off', 'Position', [50 50 1000 420]);
+fprintf('\n--- Motor: peta duty -> kecepatan tunak V dan konstanta waktu T (tiap step difit sendiri) ---\n');
+fprintf('    x(t) = V [s - T (1 - exp(-s/T))], s = t - delay; hanya fase percepatan\n');
+gbr = figure('Visible', 'off', 'Position', [50 50 1100 420]);
 for arah = [1 -1]
     nama = nama_arah(arah);
     D = T(T.arah == arah, :);
-    if numel(unique(D.duty)) < 2
-        belum{end+1} = ['motor_' nama]; %#ok<AGROW>
-        fprintf('Arah %s: BELUM BISA dihitung, perlu minimal 2 tingkat duty (menu 8)\n', nama);
-        continue
-    end
-    if numel(unique(D.duty)) < 3
-        fprintf(2, ['Arah %s: hanya 2 tingkat duty; K, uc, tau dihitung tetapi mudah saling menukar.\n' ...
-            '  Ambil minimal 3 tingkat sampai duty yang dipakai swing-up.\n'], nama);
-    end
-    C = cell(height(D), 1);
+    C = {};
     for i = 1:height(D)
         L = muat_log(folder, D.berkas{i});
         g = find(L.fase == 1);
+        if numel(g) < 5, continue; end
         % sampel pertama fase GERAK direkam 1 periode setelah motor menyala
         awal = max(g(1)-1, 1);
         g = [awal; g]; %#ok<AGROW>
-        C{i} = struct('t', L.t(g) - L.t(awal), 'x', arah*(L.cx(g) - L.cx(awal))*P.m_per_count, ...
+        t = L.t(g) - L.t(awal);
+        x = arah*(L.cx(g) - L.cx(awal))*P.m_per_count;
+        k = potong_percepatan(t, x);
+        c = struct('t', t(1:k), 'x', x(1:k), 't_penuh', t, 'x_penuh', x, 'berkas', D.berkas{i}, ...
             ... % log hanya 4 desimal: kembalikan ke tingkat timer yang tepat
-            'u', round(max(abs(L.duty(g)))*P.duty_level)/P.duty_level);
+            'u', round(max(abs(L.duty(g)))*P.duty_level)/P.duty_level, 'ulangan', D.ulangan(i), ...
+            'henti', D.henti{i}, 'x0', L.cx(awal)*P.m_per_count);
+        if c.t(end) < 0.04
+            fprintf('  %s: fase percepatan < 40 ms, tidak dipakai\n', c.berkas);
+            continue
+        end
+        [c.p, c.rmse] = fit_step(c);
+        C{end+1} = c; %#ok<AGROW>
     end
-    % Ulangan terakhir tiap kelompok uji hanya untuk validasi, tidak ikut fitting.
-    uji = false(height(D), 1);
-    kel = findgroups(D.duty, D.henti);
+    if isempty(C)
+        belum{end+1} = ['motor_' nama]; %#ok<AGROW>
+        fprintf('Arah %s: BELUM ADA step yang bisa dipakai (menu 8)\n', nama);
+        continue
+    end
+    duty = cellfun(@(c) c.u, C);
+    lv = unique(duty);
+    if numel(lv) < 2
+        belum{end+1} = ['motor_' nama]; %#ok<AGROW>
+        fprintf('Arah %s: BELUM BISA dihitung, perlu minimal 2 tingkat duty yang bergerak (menu 8)\n', nama);
+        continue
+    end
+    % Ulangan terakhir tiap kelompok uji (duty, cara henti) hanya untuk validasi.
+    uji = false(size(C));
+    kel = findgroups(duty(:), cellfun(@(c) string(c.henti), C(:)));
     for k = 1:max(kel)
         j = find(kel == k);
         if numel(j) >= 2
-            [~, m] = max(D.ulangan(j));
+            [~, m] = max(cellfun(@(c) c.ulangan, C(j)));
             uji(j(m)) = true;
         end
     end
-    latih = C(~uji);
-    duty = cellfun(@(c) c.u, C);            % duty timer sebenarnya dari log
-    umin = min(duty);
-    terbaik = inf;
-    opt = optimset('MaxFunEvals', 4000, 'MaxIter', 4000, 'TolX', 1e-6, 'TolFun', 1e-12);
-    for K0 = [0.5 1]
-        for uc0 = [0.5 0.85]*umin
-            [q, e] = fminsearch(@(q) biaya_motor(q, latih, umin), [K0, uc0, 0.05, 0.005], opt);
-            if e < terbaik, terbaik = e; p = q; end
-        end
+    fprintf('Arah %s:\n', nama);
+    for i = 1:numel(C)
+        c = C{i};
+        fprintf('  %s u=%.3f x0=%5.1f mm, %3.0f ms: V=%.3f m/s, T=%5.1f ms, delay=%4.1f ms, RMSE %.2f mm%s\n', ...
+            c.berkas, c.u, 1e3*c.x0, 1e3*c.t(end), c.p(1), 1e3*c.p(2), 1e3*c.p(3), 1e3*c.rmse, ...
+            pilih_teks(uji(i), ' [validasi]', ''));
     end
-    [r1, R1] = nilai_motor(p, latih);
-    fprintf('Arah %s: K=%.4f m/s, uc=%.3f (duty), tau=%.1f ms, delay=%.1f ms, v_maks=%.3f m/s\n', ...
-        nama, p(1), p(2), 1e3*p(3), 1e3*p(4), p(1)*(1-p(2)));
-    fprintf('  fitting : RMSE %.2f mm, R2 %.4f (%d uji)\n', 1e3*r1, R1, numel(latih));
-    % K, uc, tau bisa saling menukar bila rentang duty sempit (amandemen rev3.0, Tabel 6).
-    R = korelasi_motor(p, latih);
-    nm = {'K', 'uc', 'tau', 'delay'};
-    [ii, jj] = find(triu(abs(R) > 0.95, 1));
-    fprintf('  korelasi: K-uc %+.3f, K-tau %+.3f, uc-tau %+.3f\n', R(1,2), R(1,3), R(2,3));
-    P.(['korelasi_maks_' nama]) = max(abs(R(triu(true(4), 1))));
-    for k = 1:numel(ii)
-        fprintf(2, '  PERIKSA: |korelasi| %s-%s = %.3f > 0,95; keduanya tidak terpisah. Perlebar rentang duty.\n', ...
-            nm{ii(k)}, nm{jj(k)}, abs(R(ii(k), jj(k))));
+    % Tabel dari data latih: rata-rata per tingkat duty.
+    latih = ~uji;
+    lv = unique(duty(latih));
+    V = arrayfun(@(d) mean(cellfun(@(c) c.p(1), C(latih & duty == d))), lv);
+    Tm = arrayfun(@(d) mean(cellfun(@(c) c.p(2), C(latih & duty == d))), lv);
+    dl = arrayfun(@(d) mean(cellfun(@(c) c.p(3), C(latih & duty == d))), lv);
+    if numel(lv) < 2 || any(diff(V) <= 0)
+        belum{end+1} = ['motor_' nama]; %#ok<AGROW>
+        fprintf(2, ['  PERIKSA: V harus naik bersama duty (%s). Cek titik berat di jalur step,\n' ...
+            '  lalu ulangi step di bagian rel yang lain.\n'], mat2str(V', 3));
+        continue
     end
-    % Residu per duty: pola terhadap duty berarti gaya per duty tidak konstan (ku bergantung u).
-    lv = unique(duty);
-    rl = arrayfun(@(d) 1e3*nilai_motor(p, C(abs(duty - d) < 1e-9)), lv);
-    fprintf('  RMSE per duty (mm): %s\n', strjoin(arrayfun(@(d, r) sprintf('%.3f: %.2f', d, r), ...
-        lv(:), rl(:), 'UniformOutput', false), ', '));
-    if numel(lv) >= 3 && max(rl) > 3*min(rl) && max(rl) > 1
-        fprintf(2, '  PERIKSA: error sangat berbeda antar duty; model K(u - uc) mungkin tidak berlaku di semua duty.\n');
+    % Titik nol peta (duty saat V = 0): ekstrapolasi garis dua tingkat terendah.
+    d0 = lv(1) - V(1)*(lv(2) - lv(1))/(V(2) - V(1));
+    if d0 < 0
+        fprintf(2, '  PERIKSA: ekstrapolasi d0 = %.3f < 0, dipakai 0.\n', d0);
+        d0 = 0;
     end
+    tabel_d = [d0; lv(:)];
+    tabel_v = [0; V(:)];
+    tabel_t = [Tm(1); Tm(:)];
+    fprintf('  Peta (latih, rata-rata per duty):\n');
+    fprintf('    duty %s\n    V    %s m/s\n    T    %s ms\n', mat2str(tabel_d', 3), mat2str(tabel_v', 3), ...
+        mat2str(1e3*tabel_t', 3));
+    fprintf('  Titik nol peta d0 = %.3f (ekstrapolasi). Bandingkan: u_b rata-rata rel %.3f', d0, ...
+        ambil(P, ['ub_' nama]));
+    fprintf(' (deadzone bergantung posisi; step arah ini mulai di x0 = %s mm)\n', ...
+        mat2str(unique(round(1e3*cellfun(@(c) c.x0, C))), 3));
+    % Error model tabel pada setiap step (fase percepatan).
+    e = cellfun(@(c) sqrt(mean((c.x - model_peta(c, tabel_d, tabel_v, tabel_t, interp1(lv, dl, ...
+        min(max(c.u, lv(1)), lv(end))))).^2)), C);
+    r1 = sqrt(mean(e(latih).^2));
+    fprintf('  Model tabel: RMSE latih %.2f mm (%d step)', 1e3*r1, nnz(latih));
     if any(uji)
-        [r2, R2] = nilai_motor(p, C(uji));
-        fprintf('  validasi: RMSE %.2f mm, R2 %.4f (%d uji)\n', 1e3*r2, R2, nnz(uji));
+        r2 = sqrt(mean(e(uji).^2));
+        fprintf(', validasi %.2f mm (%d step)\n', 1e3*r2, nnz(uji));
         P.(['validasi_rmse_mm_' nama]) = 1e3*r2;
-        if r2 > 2*r1, fprintf(2, '  PERIKSA: error validasi > 2x fitting.\n'); end
+        if r2 > 2*r1 && r2 > 1e-3, fprintf(2, '  PERIKSA: error validasi > 2x latih.\n'); end
     else
+        fprintf('\n');
         fprintf(2, '  Belum ada data validasi: ulangi setiap duty minimal 2 kali.\n');
     end
     if max(duty) < 0.9
-        fprintf('  Catatan: v_maks adalah EKSTRAPOLASI; duty tertinggi yang diuji %.3f.\n', max(duty));
+        fprintf('  Catatan: duty tertinggi yang diuji %.3f; firmware tidak akan melebihinya.\n', max(duty));
     end
-    P.(['K_' nama]) = p(1);
-    P.(['uc_' nama]) = p(2);
-    P.(['tau_' nama]) = p(3);
-    P.(['delay_' nama]) = p(4);
+    P.(['motor_duty_' nama]) = tabel_d;
+    P.(['motor_v_' nama]) = tabel_v;
+    P.(['motor_tau_' nama]) = tabel_t;
+    P.(['motor_delay_' nama]) = mean(dl);
     % Simulasi dan firmware kendali tidak boleh memakai duty di atas yang teruji.
     P.(['duty_uji_' nama]) = max(duty);
 
-    subplot(1, 2, 1 + (arah < 0)); hold on; grid on;
+    subplot(1, 3, 1 + (arah < 0)); hold on; grid on;
     for i = 1:numel(C)
+        c = C{i};
         gaya = 'b'; if uji(i), gaya = 'g'; end
-        plot(1e3*C{i}.t, 1e3*C{i}.x, gaya);
-        plot(1e3*C{i}.t, 1e3*model_motor(p, C{i}), 'r--');
+        plot(1e3*c.t_penuh, 1e3*c.x_penuh, ':', 'Color', [0.6 0.6 0.6]);
+        plot(1e3*c.t, 1e3*c.x, gaya);
+        plot(1e3*c.t, 1e3*model_peta(c, tabel_d, tabel_v, tabel_t, P.(['motor_delay_' nama])), 'r--');
     end
-    title({label_arah(arah), 'Blue: fit, green: validation, red: model'});
+    title({label_arah(arah), 'Blue: fit, green: validation, red: map model'});
     xlabel('Time (ms)'); ylabel('Distance (mm)');
+    subplot(1, 3, 3); hold on; grid on;
+    plot(tabel_d, tabel_v, '-o', 'DisplayName', label_arah(arah));
 end
+subplot(1, 3, 3);
+xlabel('Duty |u|'); ylabel('Steady velocity V (m/s)'); title('Duty-to-velocity map');
+legend('Location', 'northwest');
 pendulum.simpan_gambar(gbr, hasil, 'motor');
 end
 
-function x = model_motor(p, c)
-s = max(c.t - p(4), 0);
-x = p(1)*(c.u - p(2)) * (s - p(3)*(1 - exp(-s/p(3))));
+function k = potong_percepatan(t, x)
+% Indeks terakhir fase percepatan: sebelum kecepatan (selisih 20 ms) turun > 10% dari puncaknya.
+v = nan(size(x));
+if numel(x) > 10
+    v(6:end-5) = (x(11:end) - x(1:end-10))./(t(11:end) - t(1:end-10));
+end
+vp = cummax(v, 'omitnan');
+k = find(v < 0.9*vp & t > 0.03, 1);
+if isempty(k), k = numel(t); end
 end
 
-function e = biaya_motor(p, C, umin)
-if any(p(1:3) <= [0 0 1e-3]) || p(4) < 0 || p(2) >= umin || p(4) > 0.1
-    e = 1e3;
-    return
+function [p, rmse] = fit_step(c)
+% Fit satu step: p = [V T delay], T 2..300 ms, delay 0..30 ms.
+model = @(q) q(1)*(max(c.t - q(3), 0) - q(2)*(1 - exp(-max(c.t - q(3), 0)/q(2))));
+biaya = @(q) batas_step(q) + mean((model(q) - c.x).^2);
+opt = optimset('MaxFunEvals', 4000, 'MaxIter', 4000, 'TolX', 1e-7, 'TolFun', 1e-14);
+vakhir = (c.x(end) - c.x(max(end-10, 1)))/max(c.t(end) - c.t(max(end-10, 1)), 1e-3);
+e = inf;
+for T0 = [0.01 0.03 0.08]
+    [q, ei] = fminsearch(biaya, [max(vakhir, 0.01), T0, 0.005], opt);
+    if ei < e, e = ei; p = q; end
 end
-e = nilai_motor(p, C);
-end
-
-function R = korelasi_motor(p, C)
-% Matriks korelasi parameter dari Jacobian residu posisi: cov ~ inv(J'J).
-r0 = residu_motor(p, C);
-J = zeros(numel(r0), numel(p));
-for k = 1:numel(p)
-    dp = max(1e-6, 1e-4*abs(p(k)));
-    q = p; q(k) = q(k) + dp;
-    J(:, k) = (residu_motor(q, C) - r0)/dp;
-end
-S = pinv(J'*J);
-d = sqrt(abs(diag(S)));
-R = S ./ (d*d');
+rmse = sqrt(mean((model(p) - c.x).^2));
 end
 
-function e = residu_motor(p, C)
-e = cellfun(@(c) c.x - model_motor(p, c), C, 'UniformOutput', false);
-e = vertcat(e{:});
+function e = batas_step(q)
+e = 0;
+if q(1) <= 0 || q(2) < 0.002 || q(2) > 0.3 || q(3) < 0 || q(3) > 0.03, e = 1e3; end
 end
 
-function [rmse, R2] = nilai_motor(p, C)
-e = cellfun(@(c) c.x - model_motor(p, c), C, 'UniformOutput', false);
-x = cellfun(@(c) c.x, C, 'UniformOutput', false);
-e = vertcat(e{:}); x = vertcat(x{:});
-rmse = sqrt(mean(e.^2));
-R2 = 1 - sum(e.^2)/sum((x - mean(x)).^2);
+function x = model_peta(c, D, V, T, delay)
+% Posisi dari tabel peta pada duty step c (interpolasi linear, sama dengan pendulum.peta_motor).
+v = interp1(D, V, min(max(c.u, D(1)), D(end)));
+tau = interp1(D, T, min(max(c.u, D(1)), D(end)));
+s = max(c.t - delay, 0);
+x = v*(s - tau*(1 - exp(-s/tau)));
+end
+
+function v = ambil(P, n)
+if isfield(P, n), v = P.(n); else, v = NaN; end
+end
+
+function s = pilih_teks(k, a, b)
+if k, s = a; else, s = b; end
 end
 
 %% ======================= JARAK BERHENTI DAN GESEKAN =======================
@@ -849,48 +895,21 @@ else
         1e3*P.jarak_rem_maks, max(rem_(:,1)), 1e3*P.waktu_rem_maks, P.tstop_ms);
 end
 
-siap = all(isfield(P, {'K_plus', 'K_minus'}));
-if numel(lepas) < 3 || ~siap
-    belum{end+1} = 'rho_gesekan';
-    fprintf('Dilepas: BELUM CUKUP (menu 8, minimal 3 uji diakhiri coast + model motor dua arah)\n');
+if numel(lepas) < 3
+    belum{end+1} = 'fc_lepas';
+    fprintf('Dilepas: BELUM CUKUP (menu 8, minimal 3 uji diakhiri coast)\n');
     return
 end
 % dv/dt = -fc - fv v sampai cart berhenti; v awal tiap uji ikut dicari.
+% Sejak model peta (9 Des 2026) gesekan saat motor menyala sudah termasuk di peta V, jadi
+% pembagian uc menjadi bagian gesekan dan driver (rho) tidak dipakai lagi.
 opt = optimset('MaxFunEvals', 400, 'TolX', 1e-4, 'TolFun', 1e-10);
 q = abs(fminsearch(@(q) biaya_lepas(abs(q), lepas), [2 3], opt));
 P.fc_lepas = q(1);
 P.fv_lepas = q(2);
-fk = mean([P.K_plus*P.uc_plus/P.tau_plus, P.K_minus*P.uc_minus/P.tau_minus]);
-rho = q(1)/fk;
-P.rho_gesekan = min(max(rho, 0), 1);
-fprintf('Dilepas: fc=%.2f m/s^2, fv=%.2f 1/s, RMSE %.2f mm (N=%d)\n', q, ...
-    1e3*sqrt(biaya_lepas(q, lepas)), numel(lepas));
-fprintf('  Perkiraan bagian uc yang berasal dari gesekan: rho = %.2f (sisanya dari driver)\n', rho);
-if rho > 1.2 || rho < 0
-    fprintf(2, '  PERIKSA: rho di luar 0..1, model motor dan data lepas tidak konsisten.\n');
-end
-% Ketidakpastian rho (jackknife: setiap uji coast dikeluarkan satu per satu). Fase coast pendek
-% membuat fc dan fv saling menukar (amandemen rev3.0 T4), jadi rho hanya dipakai sebagai nilai
-% pasti bila selangnya sempit. Jika tidak, kedua ujung selang diuji di variasi desain.
-n = numel(lepas);
-rj = zeros(n, 1);
-for i = 1:n
-    qi = abs(fminsearch(@(q) biaya_lepas(abs(q), lepas([1:i-1, i+1:n])), q, opt));
-    rj(i) = qi(1)/fk;
-end
-se = sqrt((n - 1)/n*sum((rj - mean(rj)).^2));
 lama = cellfun(@(c) c.t(find(diff(c.x) > 0, 1, 'last') + 1), lepas);
-P.rho_bawah = min(max(rho - 2*se, 0), 1);
-P.rho_atas = min(max(rho + 2*se, 0), 1);
-P.rho_teridentifikasi = rho >= -0.1 && rho <= 1.1 && 2*se <= 0.2;
-fprintf('  rho: selang ~95%% %.2f..%.2f (jackknife, N=%d), lama coast %.0f-%.0f ms\n', ...
-    P.rho_bawah, P.rho_atas, n, 1e3*min(lama), 1e3*max(lama));
-if ~P.rho_teridentifikasi
-    fprintf(2, ['  PERIKSA: rho BELUM TERIDENTIFIKASI (selang lebar atau di luar 0..1). Nilai %.2f tetap\n' ...
-        '  disimpan, tetapi desain diuji pada rho %.2f dan %.2f (pendulum.variasi).\n' ...
-        '  Perbaiki dengan coast lebih panjang (duty lebih tinggi, ruang berhenti cukup).\n'], ...
-        P.rho_gesekan, P.rho_bawah, P.rho_atas);
-end
+fprintf('Dilepas: fc=%.2f m/s^2, fv=%.2f 1/s, RMSE %.2f mm (N=%d, lama coast %.0f-%.0f ms)\n', q, ...
+    1e3*sqrt(biaya_lepas(q, lepas)), numel(lepas), 1e3*min(lama), 1e3*max(lama));
 end
 
 function e = biaya_lepas(q, C)

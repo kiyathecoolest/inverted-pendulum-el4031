@@ -3,23 +3,29 @@ function F = fisik(P)
 %   F = pendulum.fisik(P)
 %
 % Model (docs/model_dinamika.md; rujukan Saco 2019, CTMS Michigan, Siradjuddin 2017):
-%   Mp*x'' + ml*cos(th)*th'' = Fm - Ff + ml*sin(th)*th'^2
+%   Mp*x'' + ml*cos(th)*th'' = Fm + ml*sin(th)*th'^2
 %   ml*cos(th)*x'' + Jp*th'' = -b_th*th' - Tk*tanh(th'/0.02) - b2*th'|th'| - mgl*sin(th)
-%   Fm = ku*u - beq*x'  (motor menyala),  Fm = -bx*x'  (motor dilepas / coast)
+%   Fm = Mp*(V(u) - x')/T(u)          motor menyala (peta tak linear, pendulum.peta_motor)
+%   Fm = -bx*x' - Fk_lepas*sign(x')   motor dilepas / coast
 %
 % Dari mana tiap nilai berasal (tidak ada yang ditebak):
 %   M, m, l      timbangan dan uji titik seimbang (lab_kalibrasi menu 11)
 %   Jp           = m*g*l/omega^2, dari ayunan bebas dengan cart diklem (menu 5)
 %   b_th, Tk     = b_theta*Jp, fp_theta*Jp (redaman ayunan, menu 5)
-%   ku, beq      = Mp*K/tau, Mp/tau (uji step, menu 8). Persamaan cart saja
-%                  Mp*v' = ku*u - beq*v - Fk sama dengan dv = (K(u - uc) - v)/tau.
-%   Fk           = ku*rho*uc: bagian deadzone yang berasal dari gesekan (mengikuti arah gerak)
-%   u_dz         = (1-rho)*uc: bagian deadzone dari driver (mengikuti arah input), dalam duty
+%   V(u), T(u)   peta per arah dari fit setiap uji step (menu 8). Gesekan saat motor menyala
+%                sudah termasuk di dalamnya (keputusan 9 Des 2026; menggantikan K, uc, tau, rho).
 %   bx, Fk_lepas = Mp*fv_lepas, Mp*fc_lepas (uji step yang diakhiri coast)
 %   Mp           = M + m. Inersia rotor/pulley (Jm/r^2) tidak teridentifikasi terpisah;
 %                  pengaruhnya diuji lewat variasi parameter (pendulum.variasi).
-perlu = {'M_cart', 'm_batang', 'l_pm', 'omega', 'b_theta', 'fp_theta', 'K_plus', 'K_minus', ...
-    'tau_plus', 'tau_minus', 'uc_plus', 'uc_minus', 'rho_gesekan', 'fc_lepas', 'fv_lepas'};
+%
+% Model LINEAR untuk LQR/observer memakai input kecepatan perintah w (m/s):
+%   Mp*v' = ku*w - beq*v,  ku = beq = Mp/tau_bal
+% tau_bal = rata-rata T kedua arah pada tingkat duty terendah yang diukur (titik kerja balancing,
+% kecepatan kecil). Ini pilihan desain; T sebenarnya naik sampai sekitar 65 ms di duty 1, dan
+% perbedaannya diuji lewat simulasi nonlinear (alat memakai peta penuh).
+perlu = {'M_cart', 'm_batang', 'l_pm', 'omega', 'b_theta', 'fp_theta', 'motor_duty_plus', ...
+    'motor_duty_minus', 'motor_v_plus', 'motor_v_minus', 'motor_tau_plus', 'motor_tau_minus', ...
+    'fc_lepas', 'fv_lepas'};
 kurang = perlu(~isfield(P, perlu));
 if ~isempty(kurang)
     error('Parameter fisik belum lengkap: %s.', strjoin(kurang, ', '));
@@ -40,15 +46,9 @@ F.Delta = F.Mp*F.Jp - F.ml^2;          % determinan matriks inersia di posisi te
 if F.Delta <= 0
     error('Mp*Jp - (ml)^2 <= 0: cek massa, l, dan omega.');
 end
-for s = {'plus', 'minus'}
-    n = s{1};
-    F.(['ku_' n]) = F.Mp*P.(['K_' n])/P.(['tau_' n]);
-    F.(['beq_' n]) = F.Mp/P.(['tau_' n]);
-    F.(['Fk_' n]) = F.(['ku_' n])*P.rho_gesekan*P.(['uc_' n]);
-    F.(['udz_' n]) = (1 - P.rho_gesekan)*P.(['uc_' n]);
-end
-F.ku = (F.ku_plus + F.ku_minus)/2;     % nilai rata-rata untuk model linear
-F.beq = (F.beq_plus + F.beq_minus)/2;
+F.tau_bal = (P.motor_tau_plus(2) + P.motor_tau_minus(2))/2;
+F.ku = F.Mp/F.tau_bal;                 % N per (m/s) kecepatan perintah, hanya model linear
+F.beq = F.Mp/F.tau_bal;
 F.bx = F.Mp*P.fv_lepas;
 F.Fk_lepas = F.Mp*P.fc_lepas;
 end

@@ -1,7 +1,8 @@
 function M = model_linear(P, Ts)
 % MODEL_LINEAR  Model dua arah dilinearkan di posisi tegak dan menggantung, plus ZOH.
 % State [x-xref, v, sudut, kecepatan sudut]; sudut = phi = theta - pi (tegak) atau theta (gantung).
-% Input u_model = duty setelah deadzone dikompensasi (gaya motor = ku*u_model - beq*v).
+% Input u_model = kecepatan tunak yang diminta w (m/s); duty dihitung dari invers peta motor
+% (pendulum.duty_peta). Gaya motor linear = ku*w - beq*v dengan ku = beq = Mp/tau_bal.
 %
 % Tegak (theta = pi + phi, sin -> -phi, cos -> -1, suku ml*phi*phi'^2 dibuang):
 %   Mp*x'' - ml*phi'' = ku*u - beq*v

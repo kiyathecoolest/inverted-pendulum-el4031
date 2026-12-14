@@ -35,6 +35,36 @@ inline float kuantDuty(float duty, float cap) {
   return copysignf((float)tingkatDuty(duty, cap) / par::DUTY_LEVEL, duty);
 }
 
+// Peta motor (sama dengan matlab/+pendulum/peta_motor.m dan duty_peta.m):
+// kecepatan tunak V (m/s) dari |duty|, interpolasi linear; di bawah titik nol V = 0,
+// di atas duty terakhir nilai terakhir dipakai.
+inline float interpTabel(const float* x, const float* y, int n, float d) {
+  if (d <= x[0]) return y[0];
+  if (d >= x[n - 1]) return y[n - 1];
+  int i = 0;
+  while (d > x[i + 1]) i++;
+  return y[i] + (d - x[i]) * (y[i + 1] - y[i]) / (x[i + 1] - x[i]);
+}
+// V bertanda untuk duty bertanda.
+inline float petaV(float u) {
+  if (u >= 0) return interpTabel(par::MOTOR_D_PLUS, par::MOTOR_V_PLUS, par::MOTOR_N_PLUS, u);
+  return -interpTabel(par::MOTOR_D_MINUS, par::MOTOR_V_MINUS, par::MOTOR_N_MINUS, -u);
+}
+// Invers: duty bertanda (belum dibulatkan) yang memberi kecepatan tunak w.
+inline float dutyPeta(float w) {
+  const bool plus = w >= 0;
+  const float* D = plus ? par::MOTOR_D_PLUS : par::MOTOR_D_MINUS;
+  const float* V = plus ? par::MOTOR_V_PLUS : par::MOTOR_V_MINUS;
+  const int n = plus ? par::MOTOR_N_PLUS : par::MOTOR_N_MINUS;
+  const float s = plus ? 1.0f : -1.0f;
+  const float a = fabsf(w);
+  if (a <= 0) return 0;
+  if (a >= V[n - 1]) return s * D[n - 1];
+  int i = 0;
+  while (a > V[i + 1]) i++;
+  return s * (D[i] + (a - V[i]) * (D[i + 1] - D[i]) / (V[i + 1] - V[i]));
+}
+
 struct Kendali {
   float x, theta;            // pengukuran terbaru
   float vf, wf;              // kecepatan dari turunan encoder + filter EMA
@@ -74,7 +104,7 @@ struct Kendali {
 
   // Syarat tangkap memakai sudut, kecepatan sudut, kecepatan cart, dan posisi.
   bool bisaDitangkap(float batasSudut) const {
-    float kap = par::C_KOPLING / (par::OMEGA * (1 + par::OMEGA * par::TAU));
+    float kap = par::C_KOPLING / (par::OMEGA * (1 + par::OMEGA * par::TAU_SW));
     float xi = phi + wf / par::OMEGA;  // mode yang membuat batang jatuh
     return fabsf(phi) < batasSudut && fabsf(xi - kap * vf) < 0.7f * kap * par::V_MAKS &&
            fabsf(x) < 0.9f * xSetengah;
@@ -117,11 +147,12 @@ struct Kendali {
       xr = A * jepit(-3 * energi, -1, 1) * tanda(wp * cosf(tp));
       if (fabsf(phi) < par::SW_ZONA) xr = 0;  // zona luncur dekat tegak
     }
-    const float u1 = jepit(par::SW_KP * (xr - x) / par::K_MOTOR, -par::UM_MAKS, par::UM_MAKS);
-    const float a = (par::K_MOTOR * u1 - vf) / par::TAU;
+    // um, u1 = kecepatan tunak yang diminta (m/s); TAU_SW = T peta motor di duty teruji.
+    const float u1 = jepit(par::SW_KP * (xr - x), -par::UM_MAKS, par::UM_MAKS);
+    const float a = (u1 - vf) / par::TAU_SW;
     const float st = sinf(theta), ct = cosf(theta);
     const float R = par::MU * (st * wf * wf + ct * (par::B_THETA * wf + par::OMEGA * par::OMEGA * st));
-    um = (par::TAU * (1 - par::MU * par::C_KOPLING * ct * ct) * a + vf - par::TAU * R) / par::K_MOTOR;
+    um = par::TAU_SW * (1 - par::MU * par::C_KOPLING * ct * ct) * a + vf - par::TAU_SW * R;
     terapkan(vf, dutyCap);
   }
 
@@ -129,24 +160,29 @@ struct Kendali {
   // jadi tidak ada padanannya di simulasi. vMaks dan kp adalah pilihan desain.
   void pindah(float vMaks, float kp, float dutyCap) {
     const float vRef = jepit(-kp * x, -vMaks, vMaks);
-    um = (vRef + (vRef - vf)) / par::K_MOTOR;  // umpan maju + koreksi kecepatan
+    um = vRef + (vRef - vf);  // umpan maju + koreksi kecepatan (m/s)
     terapkan(vf, dutyCap);
   }
 
  private:
-  // Saturasi -> kompensasi deadzone (duty) -> duty timer -> input efektif untuk observer.
+  // Saturasi -> invers peta motor (duty) -> duty timer -> input efektif untuk observer.
+  // um = kecepatan tunak yang diminta (m/s). Sama dengan kompensasi() di simulasi.m.
   void terapkan(float v, float dutyCap) {
     um = jepit(um, -par::UM_MAKS, par::UM_MAKS);
-    const float uc = um >= 0 ? par::UC_PLUS : par::UC_MINUS;
-    const float ub = um >= 0 ? par::UB_PLUS : par::UB_MINUS;
-    const float halus = jepit(um / 0.03f, -1, 1);
-    // Bagian gesekan (RHO) mengikuti arah gerak, bagian driver mengikuti arah input.
-    const float arah = jepit((v + 0.2f * par::K_MOTOR * um) / 0.02f, -1, 1);
-    float tambah = uc * (par::RHO * arah + (1 - par::RHO) * halus);
-    if (fabsf(v) < 0.005f && ub > uc) tambah += (ub - uc) * halus;
+    const bool plus = um >= 0;
+    const float d0 = plus ? par::MOTOR_D_PLUS[0] : par::MOTOR_D_MINUS[0];
+    const float ub = plus ? par::UB_PLUS : par::UB_MINUS;
+    const float s = plus ? 1.0f : -1.0f;
+    // |um| < W_HALUS: duty naik halus dari 0, tidak langsung meloncat ke titik nol peta.
+    const float halus = fminf(1.0f, fabsf(um) / par::W_HALUS);
+    const float d = fabsf(dutyPeta(s * fmaxf(fabsf(um), par::W_HALUS))) * halus;
+    // Cart diam: tambahan supaya gesekan statik (ub) terlewati.
+    float tambah = 0;
+    if (fabsf(v) < 0.005f && ub > d0) tambah = (ub - d0) * halus;
 
-    duty = kuantDuty(um + tambah, dutyCap);
-    umEff = duty - tambah;
+    duty = kuantDuty(s * (d + tambah), dutyCap);
+    umEff = 0;
+    if (fabsf(duty) > tambah) umEff = petaV(copysignf(fabsf(duty) - tambah, duty));
     if (fabsf(v) < 0.005f && fabsf(duty) < ub) umEff = 0;  // cart masih tertahan gesekan
   }
 };

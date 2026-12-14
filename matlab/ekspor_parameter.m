@@ -31,11 +31,13 @@ if ~isempty(kurang)
 end
 % Pastikan rancangan dibuat dari parameter dan batas rel sesi ini.
 A = jsondecode(fileread(fp));
-nama = {'omega', 'c_ukur', 'K_plus', 'K_minus', 'uc_plus', 'uc_minus', 'x_min', 'x_max', 'tstop_ms', ...
+nama = {'omega', 'c_ukur', 'motor_duty_plus', 'motor_duty_minus', 'motor_v_plus', 'motor_v_minus', ...
+    'motor_tau_plus', 'motor_tau_minus', 'ub_plus', 'ub_minus', 'x_min', 'x_max', 'tstop_ms', ...
     'm_per_count', 'rad_per_count', 'duty_uji_plus', 'duty_uji_minus', ...
     'duty_level', 'pwm_hz'};
 for n = nama
-    if abs(A.(n{1}) - P.(n{1})) > 1e-9*max(1, abs(A.(n{1})))
+    a = A.(n{1}); b = P.(n{1});
+    if numel(a) ~= numel(b) || max(abs(a(:) - b(:))) > 1e-9*max(1, max(abs(a(:))))
         error('%s di rancangan berbeda dari hasil identifikasi. Jalankan ulang simulasi_swingup.', n{1});
     end
 end
@@ -84,16 +86,23 @@ t{end+1} = sprintf('constexpr int DUTY_LEVEL = %d;      // resolusi PWM saat kal
 t{end+1} = sprintf('constexpr unsigned PWM_HZ = %d;      // frekuensi PWM saat kalibrasi', P.pwm_hz);
 t{end+1} = sprintf('constexpr unsigned TSTOP_MS = %d;', round(P.tstop_ms));
 Fz = pendulum.fisik(P);
-t{end+1} = sprintf(['// Model dua arah (pendulum.fisik): Mp = %.4f kg, Jp = %.3e kg m^2, ml = %.4f kg m, ' ...
-    'ku = %.3f N/duty, beq = %.3f N s/m.'], Fz.Mp, Fz.Jp, Fz.ml, Fz.ku, Fz.beq);
-t{end+1} = '// Firmware memakai model ini lewat AD/BD/K/L. Swing-up: C_KOPLING = ml/Jp, MU = ml/Mp (m), B_THETA, K_MOTOR, TAU.';
-t{end+1} = sprintf('constexpr float OMEGA = %s, C_KOPLING = %s, K_MOTOR = %s, TAU = %s;', ...
-    num(P.omega), num(P.c), num(P.K), num(P.tau));
+t{end+1} = sprintf(['// Model dua arah (pendulum.fisik): Mp = %.4f kg, Jp = %.3e kg m^2, ml = %.4f kg m; ' ...
+    'linear: tau_bal = %.1f ms, ku = beq = %.3f N s/m.'], Fz.Mp, Fz.Jp, Fz.ml, 1e3*Fz.tau_bal, Fz.ku);
+t{end+1} = '// Firmware memakai model ini lewat AD/BD/K/L. Swing-up: C_KOPLING = ml/Jp, MU = ml/Mp (m), B_THETA, TAU_SW.';
+t{end+1} = '// Input model = kecepatan tunak yang diminta (m/s); duty dari invers peta motor MOTOR_*.';
+t{end+1} = sprintf('constexpr float OMEGA = %s, C_KOPLING = %s, TAU_SW = %s;', ...
+    num(P.omega), num(P.c), num(P.tau_sw));
 t{end+1} = sprintf('constexpr float MU = %s, B_THETA = %s;', num(P.mu), num(P.b_theta));
-t{end+1} = sprintf('constexpr float UC_PLUS = %s, UC_MINUS = %s, UB_PLUS = %s, UB_MINUS = %s;', ...
-    num(P.uc_plus), num(P.uc_minus), num(P.ub_plus), num(P.ub_minus));
-t{end+1} = sprintf('constexpr float RHO = %s, UM_MAKS = %s, V_MAKS = %s;', ...
-    num(P.rho_gesekan), num(P.um_maks), num(P.v_maks));
+t{end+1} = sprintf('constexpr float UB_PLUS = %s, UB_MINUS = %s;', num(P.ub_plus), num(P.ub_minus));
+t{end+1} = sprintf('constexpr float UM_MAKS = %s, V_MAKS = %s, W_HALUS = %s;', ...
+    num(P.um_maks), num(P.v_maks), num(P.w_halus));
+t{end+1} = '// Peta motor: duty -> kecepatan tunak (m/s), per arah (pendulum.peta_motor)';
+t{end+1} = sprintf('constexpr int MOTOR_N_PLUS = %d, MOTOR_N_MINUS = %d;', ...
+    numel(P.motor_duty_plus), numel(P.motor_duty_minus));
+t{end+1} = sprintf('constexpr float MOTOR_D_PLUS[%d] = %s, MOTOR_V_PLUS[%d] = %s;', ...
+    numel(P.motor_duty_plus), baris(P.motor_duty_plus), numel(P.motor_v_plus), baris(P.motor_v_plus));
+t{end+1} = sprintf('constexpr float MOTOR_D_MINUS[%d] = %s, MOTOR_V_MINUS[%d] = %s;', ...
+    numel(P.motor_duty_minus), baris(P.motor_duty_minus), numel(P.motor_v_minus), baris(P.motor_v_minus));
 t{end+1} = '// Rancangan';
 t{end+1} = sprintf('constexpr float TS = %s, ALPHA = %s;', num(D.Ts), num(D.alpha));
 t{end+1} = sprintf('constexpr float K[4] = %s;', baris(D.K));

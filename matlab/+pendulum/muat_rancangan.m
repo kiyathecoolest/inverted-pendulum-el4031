@@ -13,6 +13,10 @@ if ~isfile(f), error('Tidak ditemukan: %s. Jalankan simulasi_swingup dulu.', f);
 folder = fileparts(f);
 H = jsondecode(fileread(f));
 P = H.parameter;
+if ~isfield(P, 'motor_v_plus') || ~isfield(P, 'tau_sw')
+    error(['%s dibuat dengan model motor lama (K, uc, tau; sebelum 9 Des 2026). ' ...
+        'Jalankan ulang identifikasi lalu simulasi_swingup.'], f);
+end
 D = H.rancangan;
 D.K = reshape(D.K, 1, []);              % jsondecode mengubah vektor baris menjadi kolom
 D.Bd = D.Bd(:);

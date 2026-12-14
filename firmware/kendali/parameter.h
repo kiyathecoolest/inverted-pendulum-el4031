@@ -21,11 +21,16 @@ constexpr float DUTY_TERUJI = 0.0f;           // duty tertinggi yang diuji di ke
 constexpr int DUTY_LEVEL = 256;               // resolusi PWM saat kalibrasi
 constexpr unsigned PWM_HZ = 1000;             // frekuensi PWM saat kalibrasi
 constexpr unsigned TSTOP_MS = 500;
-// Model (nilai identifikasi; model dua arah masuk lewat AD/BD/K/L dan MU/B_THETA untuk swing-up)
-constexpr float OMEGA = 1.0f, C_KOPLING = 1.0f, K_MOTOR = 1.0f, TAU = 1.0f;
+// Model (nilai identifikasi; model dua arah masuk lewat AD/BD/K/L dan MU/B_THETA untuk swing-up).
+// Input model = kecepatan tunak yang diminta (m/s); duty dari invers peta motor.
+constexpr float OMEGA = 1.0f, C_KOPLING = 1.0f, TAU_SW = 1.0f;
 constexpr float MU = 0.0f, B_THETA = 0.0f;
-constexpr float UC_PLUS = 0.0f, UC_MINUS = 0.0f, UB_PLUS = 0.0f, UB_MINUS = 0.0f;
-constexpr float RHO = 0.0f, UM_MAKS = 0.0f, V_MAKS = 0.0f;
+constexpr float UB_PLUS = 0.0f, UB_MINUS = 0.0f;
+constexpr float UM_MAKS = 0.0f, V_MAKS = 0.0f, W_HALUS = 1.0f;
+// Peta motor: duty -> kecepatan tunak (m/s), per arah
+constexpr int MOTOR_N_PLUS = 2, MOTOR_N_MINUS = 2;
+constexpr float MOTOR_D_PLUS[2] = {0, 1}, MOTOR_V_PLUS[2] = {0, 1};
+constexpr float MOTOR_D_MINUS[2] = {0, 1}, MOTOR_V_MINUS[2] = {0, 1};
 // Rancangan
 constexpr float TS = 0.01f, ALPHA = 1.0f;
 constexpr float K[4] = {0, 0, 0, 0};

@@ -12,10 +12,10 @@ $$
 \begin{bmatrix} M_p & ml\cos\theta \\ ml\cos\theta & J_p \end{bmatrix}
 \begin{bmatrix} \ddot x \\ \ddot\theta \end{bmatrix}
 =
-\begin{bmatrix} F_m - F_f\,\mathrm{sign}(\dot x) + ml\sin\theta\,\dot\theta^2 \\ -b_\theta\dot\theta - T_k\tanh(\dot\theta/0.02) - b_2\dot\theta|\dot\theta| - mgl\sin\theta \end{bmatrix}
+\begin{bmatrix} F_m + ml\sin\theta\,\dot\theta^2 \\ -b_\theta\dot\theta - T_k\tanh(\dot\theta/0.02) - b_2\dot\theta|\dot\theta| - mgl\sin\theta \end{bmatrix}
 $$
 
-- Motor menyala: $F_m = k_u\,\mathrm{sign}(u)\max(|u|-u_{dz},0) - b_{eq}\dot x$. Motor dilepas (duty 0): $F_m = -b_x\dot x$.
+- Motor menyala (peta tak linear, sejak 9 Des 2026): $F_m = M_p\,(V(u) - \dot x)/T(u)$, dengan $V(u)$ = kecepatan tunak dan $T(u)$ = konstanta waktu dari tabel per arah (`pendulum.peta_motor`). Gesekan saat motor menyala sudah termasuk di $V$. Motor dilepas (duty 0): $F_m = -b_x\dot x - F_{f,lepas}\,\mathrm{sign}(\dot x)$.
 - Cart diam dan $|u| < u_b$: gesekan statik menahan cart ($\ddot x = 0$).
 - $\Delta(\theta) = M_pJ_p - (ml\cos\theta)^2 > 0$.
 
@@ -29,14 +29,13 @@ Firmware memakai PWM 1 kHz dengan kompensasi deadzone, **bukan** PDM 100 Hz sepe
 | $M_p$ | $M+m$ | — ($J_m/r^2$ tidak terpisah; diuji lewat variasi `M_cart ×1.15`) |
 | $J_p$ | $mgl/\omega^2$ | ayunan bebas, cart diklem (menu 5) |
 | $b_\theta$, $T_k$, $b_2$ | $b_{\theta,id}J_p$, $f_{p}J_p$, $b_{2,id}J_p$ | redaman ayunan pada beberapa amplitudo; $b_2=0$ kecuali AIC mendukung |
-| $k_u$, $b_{eq}$ | $M_pK/\tau$, $M_p/\tau$ | step motor (menu 8) |
-| $F_f$ | $k_u\rho u_c$ | deadzone + coast (menu 7, 8) |
-| $u_{dz}$ | $(1-\rho)u_c$ | bagian deadzone dari driver (duty) |
+| $V(u)$, $T(u)$ | fit setiap step, rata-rata per duty; titik nol $d_0$ diekstrapolasi | step motor (menu 8) |
+| $u_b$ | duty saat cart mulai bergerak | deadzone (menu 7) |
 | $b_x$, $F_{f,lepas}$ | $M_pf_{v}$, $M_pf_{c}$ | step diakhiri coast (menu 8) |
 
-Mengapa hasil identifikasi lama tetap berlaku: persamaan cart saja, $M_p\dot v = k_uu - b_{eq}v - F_f$, sama persis dengan $\dot v = (K(u-u_c)-v)/\tau$. Persamaan batang sama dengan $\ddot\theta = -\omega^2\sin\theta - b\dot\theta - f_p\,\mathrm{sign}\dot\theta - c\cos\theta\,\ddot x$ dengan $c = ml/J_p = \omega^2/g$; `c_ukur` dari data menjadi pemeriksa.
+Persamaan cart saja dengan motor menyala adalah $\dot v = (V(u)-v)/T(u)$, persis bentuk yang difit pada setiap step. Model lama $\dot v = (K(u-u_c)-v)/\tau$ dengan satu set $K$, $u_c$, $\tau$ ditinggalkan pada 9 Des 2026: pada alat2_04 kecepatan tunak tidak linear terhadap duty (arah −: 0,09 / 0,13 / 0,26 / 0,55 m/s di duty 0,50 / 0,65 / 0,82 / 1) dan $T$ naik dari sekitar 20 ms ke 65 ms, sehingga fit gabungan memberi $\tau$ = 4,8 ms yang tidak cocok dengan data mana pun. Persamaan batang sama dengan $\ddot\theta = -\omega^2\sin\theta - b\dot\theta - f_p\,\mathrm{sign}\dot\theta - c\cos\theta\,\ddot x$ dengan $c = ml/J_p = \omega^2/g$; `c_ukur` dari data menjadi pemeriksa.
 
-Batasan: $K$, $\tau$, $u_c$ diukur dengan batang menggantung, jadi reaksi batang kecil ikut di data step. Gesekan yang berubah sepanjang rel (temuan 29 Nov) **tidak** diselesaikan oleh model ini; itu masalah mekanik/data.
+Batasan: peta motor diukur dengan batang menggantung, jadi reaksi batang kecil ikut di data step. Gesekan yang berubah sepanjang rel (temuan 29 Nov) **tidak** diselesaikan oleh model ini; itu masalah mekanik/data.
 
 ## 3. Linearisasi
 
@@ -49,6 +48,8 @@ C=\begin{bmatrix}1&0&0&0\\0&0&1&0\end{bmatrix}
 $$
 
 Menggantung ($\cos\theta\approx1$): tanda suku kopling dan gravitasi berbalik (`M.A_gantung`). Diskrit: ZOH, $T_s=10$ ms.
+
+Input model linear adalah **kecepatan tunak yang diminta** $w$ (m/s), sehingga $k_u = b_{eq} = M_p/\tau_{bal}$. $\tau_{bal}$ = rata-rata $T$ kedua arah pada tingkat duty terendah yang diukur (titik kerja balancing; pilihan desain). Firmware mengubah $w$ menjadi duty lewat invers peta $V$ (`pendulum.duty_peta`, `inti::dutyPeta`); di bawah $w_{halus}$ = 0,02 m/s duty dinaikkan halus dari 0, dan saat cart diam ditambah $u_b - d_0$ untuk melewati gesekan statik.
 
 ## 4. Pemeriksaan yang sudah dilakukan (5 Des 2026)
 
@@ -67,9 +68,9 @@ sebanding dengan gaya motor dan gesekan, sehingga percepatan cart yang dibutuhka
 
 1. Energi ternormalisasi $E = \dot\theta^2/(2\omega^2) - \cos\theta - 1$ (−2 menggantung diam, 0 tegak diam). Karena $\dot E = -\dot\theta\cos\theta\,\ddot x/g$, energi naik jika cart bergerak searah $\mathrm{sign}(\dot\theta\cos\theta)$ (fase diprediksi `lead` detik ke depan untuk menutup jeda motor):
    $x_r = A\,\mathrm{sat}(-3E)\,\mathrm{sign}(\dot\theta_p\cos\theta_p)$; di dalam **zona luncur** $|\phi| <$ `zona`, $x_r = 0$.
-2. Servo posisi menentukan percepatan cart yang diminta, seperti pada model satu arah: $u_1 = \mathrm{sat}(k_p(x_r - x)/K)$, $a = (Ku_1 - v)/\tau$.
-3. Input motor yang benar-benar menghasilkan $a$ pada model dua arah (gesekan ditangani kompensasi deadzone):
-   $u_m = \big[\tau(1 - \mu c\cos^2\theta)\,a + v - \tau\mu(\sin\theta\,\dot\theta^2 + \cos\theta(b_\theta\dot\theta + \omega^2\sin\theta))\big]/K$,
+2. Servo posisi menentukan percepatan cart yang diminta, seperti pada model satu arah: $u_1 = \mathrm{sat}(k_p(x_r - x))$, $a = (u_1 - v)/\tau_{sw}$ ($u_1$ dalam m/s; $\tau_{sw}$ = $T$ peta pada duty teruji, karena swing-up bekerja di kecepatan tinggi).
+3. Input motor yang benar-benar menghasilkan $a$ pada model dua arah (gesekan sudah termasuk di peta motor; duty dari invers peta):
+   $u_m = \tau_{sw}(1 - \mu c\cos^2\theta)\,a + v - \tau_{sw}\mu(\sin\theta\,\dot\theta^2 + \cos\theta(b_\theta\dot\theta + \omega^2\sin\theta))$,
    dengan $\mu = ml/M_p$ dan $c = ml/J_p$. Langkah ini mengompensasi gaya reaksi batang.
 
 Zona luncur dibutuhkan karena tanpa zona, pembalikan cart di dekat puncak mendorong batang turun lagi sekitar 19° sebelum sudut tangkap (terlihat pada variasi $\omega\times1{,}03$).

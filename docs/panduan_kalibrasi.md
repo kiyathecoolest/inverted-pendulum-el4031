@@ -47,7 +47,7 @@ Konsekuensinya, $c$ tidak lagi bisa dipakai untuk memeriksa skala (dia sudah dip
 
 **Nilai yang ditetapkan tim** (bagian atas `auto_kalibrasi.m`, bukan hasil ukur): CAP 1 (`C.CAP` = `C.CAP_MAKS` = 1 sejak 9 Des 2026; firmware sendiri mulai di 0,47 sampai MATLAB mengirim CAP), TSTOP 150 ms, margin rel 5%, duty pencarian ujung rel 1 (`DUTY_REL`), duty pindah posisi = $u_b$ + 0,10 per arah (dinaikkan 0,1 per percobaan sampai CAP jika macet), deadzone 5 posisi × 2 ulangan, duty step tertinggi 1 (`CAP_STEP`) dengan level `[0,15 0,4 0,7 1]`, amplitudo ayunan 12°, 30°, 50°. Ubah di sana jika perlu.
 
-**Mengapa sampai duty 1 dan amplitudo besar** (pelajaran dari protokol kit lain, rev3 dan amandemen rev3.0, 4 Des 2026): model yang hanya diidentifikasi pada duty kecil dan ayunan kecil bisa cocok dengan datanya, tetapi gagal memprediksi swing-up yang memakai duty sampai 1 dan ayunan besar. Simulasi juga membatasi duty kontroler pada duty tertinggi yang teruji. Dengan dua tingkat duty saja, $K$, $u_c$, dan $\tau$ mudah saling menukar; `identifikasi` sekarang mencetak korelasinya dan memperingatkan jika |korelasi| > 0,95.
+**Mengapa sampai duty 1 dan amplitudo besar** (pelajaran dari protokol kit lain, rev3 dan amandemen rev3.0, 4 Des 2026): model yang hanya diidentifikasi pada duty kecil dan ayunan kecil bisa cocok dengan datanya, tetapi gagal memprediksi swing-up yang memakai duty sampai 1 dan ayunan besar. Simulasi juga membatasi duty kontroler pada duty tertinggi yang teruji. Peta motor (sejak 9 Des 2026) dibuat dari setiap tingkat duty yang diuji, jadi duty tinggi harus benar-benar diuji, bukan diekstrapolasi.
 
 **Jendela PANTAU (langkah tangan).** Setiap langkah "dorong/geser cart … lalu Enter" (titik nol, tengah, cek titik nol, pemulihan reset) membuka jendela real-time: cx dalam count dan mm dari ujung A, sudut batang dalam count dan derajat (0 = menggantung), jumlah transisi ilegal encoder, serta apakah cart di dalam batas aman. Atur posisinya sambil melihat angka itu, lalu tekan Enter/Spasi di jendela itu atau klik LANJUT. Skala mm memakai 24 count/mm dari `C.SPEK_*`.
 
@@ -255,39 +255,31 @@ Duty dinaikkan perlahan (0,2 per detik), dan motor direm setelah cart bergerak 4
 | Simbol | Arti | Sumber data |
 |---|---|---|
 | $u_b$ | Input saat cart **mulai** bergerak dari diam | Menu 7 |
-| $u_c$ | Pengurang input saat cart **sudah** bergerak | Menu 8 |
+| $d_0$ | Titik nol peta motor: duty saat kecepatan tunak 0 (ekstrapolasi) | Menu 8 |
 
 **Menu 7 — $u_b$:** pilih minimal 5 posisi di daerah aman, dengan 5 ulangan per arah. Duty naik 0,13 per detik; MATLAB mengambil nilainya saat cart sudah bergerak 12 count. Skrip juga menguji pengaruh posisi dengan *leave-one-out*. **Pakai kompensasi berdasarkan posisi hanya jika skrip menunjukkan bukti dan hasilnya terulang pada data baru.** Data `TIDAK_BERGERAK` tidak ikut rata-rata, sehingga hasilnya bisa terlihat lebih kecil dari kenyataan. Perbaiki mekanik atau persempit batas aman, lalu ulangi.
 
-**Menu 8 — $K$, $u_c$, $\tau$, dan delay.** Dengan $u$ = besar duty, modelnya:
+**Menu 8 — peta motor (sejak 9 Des 2026).** Data alat2_04 menunjukkan bahwa satu set $K$, $u_c$, $\tau$ tidak cukup: kecepatan tunak tidak linear terhadap duty, dan konstanta waktu naik bersama kecepatan (sekitar 20 ms di duty 0,65 sampai 65 ms di duty 1). Fit gabungan model lama memberi $\tau$ = 4,8 ms karena ikut mencocokkan fase saat cart melambat di titik berat. Sekarang **setiap step difit sendiri**:
 
-$$\dot v=\frac{K(u-u_c)-v}{\tau}\quad\Rightarrow\quad x(t)=K(u-u_c)\left[s-\tau\left(1-e^{-s/\tau}\right)\right],\qquad s=\max(t-t_d,0)$$
+$$x(t)=V\left[s-T\left(1-e^{-s/T}\right)\right],\qquad s=\max(t-t_d,0)$$
 
-$x$ di sini adalah jarak dari posisi awal. Program mencocokkan **posisi**, bukan kecepatan yang sangat terpengaruh kuantisasi encoder. Kecepatan maksimum diperkirakan dengan $v_{maks}=K(1-u_c)$. Jika duty 1 belum diuji, angka ini **ekstrapolasi**.
+Hanya **fase percepatan** yang dipakai, yaitu sampai kecepatan (selisih 20 ms) turun lebih dari 10% dari puncaknya. Hasil per tingkat duty dirata-rata menjadi tabel per arah: duty → kecepatan tunak $V$ dan konstanta waktu $T$ (`motor_duty_*`, `motor_v_*`, `motor_tau_*` di `parameter.json`). Titik pertama tabel adalah $d_0$, hasil ekstrapolasi garis dua tingkat terendah. Model motor menyala di simulasi dan firmware menjadi $\dot v = (V(u)-v)/T(u)$ dengan interpolasi linear (`pendulum.peta_motor`). $x$ di sini adalah jarak dari posisi awal; program mencocokkan **posisi**, bukan kecepatan yang sangat terpengaruh kuantisasi encoder.
 
-1. Pilih minimal **3 nilai duty** di atas $u_b$, dari kecil ke besar. Dua level adalah minimum untuk memisahkan $K$ dan $u_c$.
+1. Pilih minimal **3 nilai duty** yang membuat cart bergerak, dari kecil ke besar sampai duty yang dipakai swing-up. Kecepatan tunak harus naik bersama duty; jika tidak, ada titik berat di jalur step.
 2. Mulai dengan duty paling kecil dan waktu singkat, misalnya 150–200 ms. Baru perpanjang atau naikkan duty jika jarak berhenti aman.
 3. Ambil minimal **3 ulangan** per duty dan arah. Jalankan dua rangkaian: **direm** untuk jarak berhenti, dan **dilepas (coast)** untuk gesekan. Pada rangkaian coast, motor harus mati karena waktu habis, bukan karena batas. Pakai waktu singkat dan sediakan ruang berhenti yang cukup.
 4. **Tunggu batang benar-benar diam sebelum setiap uji.** Data yang sama dipakai untuk mencari $c$.
 5. Naikkan CAP bertahap di menu 9. **Jangan langsung ke 1.**
+6. Usahakan step **mulai di bagian rel yang sama dengan daerah kerja kendali** (sekitar tengah). Pada alat2_04, semua step arah + mulai di sekitar 41 mm dari ujung A, dekat titik berat (57 mm), sehingga $d_0$ arah + (0,50) lebih besar dari $u_b$ di tengah (0,36).
 
-**Cek hasil:** `identifikasi` mencetak korelasi $K$–$u_c$–$\tau$ (peringatan jika > 0,95: perlebar rentang duty) dan RMSE per duty (peringatan jika error sangat berbeda antar duty: gaya per duty mungkin tidak konstan). Ulangan terakhir tiap kelompok tidak dipakai untuk fitting, hanya untuk **validasi**. Lihat `motor.png`, RMSE, dan R². Jika error validasi lebih dari 2× error fitting, model belum bisa dipercaya. R² yang tinggi saja belum cukup, karena posisi selalu bertambah. Cek juga apakah error membesar di posisi atau duty tertentu.
+**Cek hasil:** `identifikasi` mencetak $V$, $T$, delay, dan RMSE setiap step, tabel peta, serta RMSE model tabel untuk data latih dan **validasi** (ulangan terakhir tiap kelompok tidak dipakai membuat tabel). Lihat `motor.png`: garis merah (model peta) harus menempel pada data di fase percepatan. Jika error validasi lebih dari 2× error latih, cek apakah step validasinya mulai di posisi lain (deadzone bergantung posisi).
 
 **Jarak berhenti:** MATLAB membandingkan jarak pengereman dengan kecepatan saat motor dihentikan, lalu menyarankan TSTOP (faktor aman 1,5 + 20 ms, minimum 80 ms). Saran ini hanya berlaku untuk kecepatan yang sudah diuji. Naikkan duty dengan TSTOP lama, dan **jangan kurangi TSTOP** hanya karena hasil pada duty rendah.
 
-**Gesekan:** setelah motor dilepas, $\dot v=-f_c-f_vv$. Lalu:
-
-$$\rho=\frac{f_c}{K u_c/\tau}$$
-
-- $\rho\approx1$: $u_c$ terutama berasal dari **gesekan**, jadi kompensasinya mengikuti arah **gerak** cart.
-- $\rho\approx0$: $u_c$ terutama berasal dari **driver**, jadi kompensasinya mengikuti arah **input**.
-
-Ini penting karena kompensasi yang salah arah bisa membuat cart bergetar atau mendorong terlalu kuat saat berbalik arah. Rumus ini adalah pendekatan. Jika $\rho$ di luar 0–1, periksa data dan modelnya dulu.
-
-**Ketidakpastian $\rho$.** Fase coast biasanya pendek, sehingga $f_c$ dan $f_v$ bisa saling menukar. `identifikasi` menghitung selang ±2 SE dengan *jackknife* (setiap uji coast dikeluarkan satu per satu). $\rho$ dianggap **teridentifikasi** jika lebar setengah selangnya ≤ 0,2 dan nilainya di 0–1. Jika tidak, nilainya tetap disimpan karena dibutuhkan model, tetapi ditandai `rho_teridentifikasi = false`, dan `pendulum.variasi` menambah dua variasi desain di ujung bawah dan atas selang. Cara memperbaikinya: coast yang lebih panjang (duty lebih tinggi, ruang berhenti cukup).
+**Gesekan saat coast:** setelah motor dilepas, $\dot v=-f_c-f_vv$. Nilai ini dipakai simulasi saat duty 0. Saat motor menyala, gesekan sudah termasuk di peta $V$, jadi pembagian $u_c$ menjadi bagian gesekan dan driver ($\rho$) tidak dipakai lagi sejak 9 Des 2026.
 
 ### Mengapa duty, bukan nilai PWM?
-Semua input motor dinyatakan sebagai **duty cycle** $u\in[-1,1]$, termasuk $u_b$, $u_c$, CAP, dan batas teruji. Nilai timer hanya dipakai di fungsi `motor()` pada firmware:
+Semua input motor dinyatakan sebagai **duty cycle** $u\in[-1,1]$, termasuk $u_b$, titik duty peta motor, CAP, dan batas teruji. Nilai timer hanya dipakai di fungsi `motor()` pada firmware:
 
 $$n=\mathrm{round}(|u|\cdot 2^{B}),\qquad u_{\text{timer}}=\mathrm{sign}(u)\,\frac{n}{2^{B}}$$
 
@@ -295,7 +287,7 @@ $B$ adalah jumlah bit PWM. Driver ESP32 mengubah $n=2^B-1$ menjadi 100%, jadi ni
 
 Dengan duty, rumus dan gain tidak bergantung pada resolusi PWM. Namun, deadzone tetap bisa berubah jika **frekuensi PWM, tegangan catu daya, atau driver** berubah. Karena itu, menu 1 menyimpan frekuensi (saat ini 1000 Hz) dan resolusinya (8-bit = 256 tingkat). Firmware kendali **tidak bisa dikompilasi** jika frekuensi atau resolusinya berbeda. Jika salah satunya diubah, ulangi kalibrasi.
 
-**Pengaruh batang terhadap cart (opsional, disarankan):** ulangi sebagian uji step **tanpa batang** di sesi terpisah, tanpa perubahan lain. Sesi ini juga perlu menu 1, 2, 3, 4, dan 6. Lewati menu 5. Bandingkan $K$, $u_c$, dan $\tau$. Jika perbedaannya lebih besar dari sebaran antar ulangan, model satu arah di simulasi belum cukup, sehingga perlu model dua arah.
+**Pengaruh batang terhadap cart (opsional, disarankan):** ulangi sebagian uji step **tanpa batang** di sesi terpisah, tanpa perubahan lain. Sesi ini juga perlu menu 1, 2, 3, 4, dan 6. Lewati menu 5. Bandingkan peta motor ($V$ dan $T$ per duty). Jika perbedaannya lebih besar dari sebaran antar ulangan, reaksi batang di data step cukup besar untuk diperhitungkan.
 
 ### 4.8 c dan pengecekan tanda θ — dihitung dari menu 8
 **Dicari:** pengaruh percepatan cart terhadap batang. Saat cart mulai dipercepat ke +x dari keadaan diam, batang yang menggantung harus tertinggal ke arah −x:
@@ -354,20 +346,20 @@ simulasi_swingup('contoh', 0.058);  % setengah rel 58 mm
 Simulasi bisa memakan waktu beberapa menit. Programnya:
 1. Merancang C1 (DLQR + EMA) dan C2 (DLQR + observer), lalu mengecek pole **sistem lengkap**.
 2. Menguji balancing dari dekat posisi tegak dengan gangguan dari kedua arah.
-3. Mencari parameter swing-up yang berhasil untuk C1 **dan** C2, lalu mengujinya dengan 8 variasi parameter (ω ±3%, K ±10%, $u_c$ ±10%, redaman 2×, τ 1,3×).
+3. Mencari parameter swing-up yang berhasil untuk C1 **dan** C2, lalu mengujinya dengan 9 variasi parameter (ω ±3%, kecepatan peta ±10%, deadzone peta ±10%, redaman 2×, T peta 1,3×, massa cart 1,15×).
 4. Menampilkan waktu menangkap batang, jarak cart, dan duty.
 
 Duty dibatasi sampai **nilai tertinggi yang teruji di kedua arah**. Simulasi juga memakai batas jarak berhenti (TSTOP) dan batas energi seperti di firmware. Pengaman lain tidak disimulasikan.
 
 Swing-up memakai target posisi cart:
 
-$$x_r=A\,\mathrm{sat}(-3E_n)\,\mathrm{sgn}(\dot\theta_p\cos\theta_p),\qquad u_{model}=\frac{k_p(x_r-x)}K$$
+$$x_r=A\,\mathrm{sat}(-3E_n)\,\mathrm{sgn}(\dot\theta_p\cos\theta_p),\qquad u_1=k_p(x_r-x)$$
 
-$x$ diukur dari tengah rel, dan $\theta_p,\dot\theta_p$ adalah prediksi sesaat ke depan. Pindah ke balancing terjadi jika $|\phi|$ kecil, posisi cart aman, dan:
+$x$ diukur dari tengah rel, dan $\theta_p,\dot\theta_p$ adalah prediksi sesaat ke depan. $u_1$ adalah kecepatan tunak yang diminta (m/s); duty dihitung dari invers peta motor, dan $\tau_{sw}$ = $T$ peta motor pada duty teruji. Pindah ke balancing terjadi jika $|\phi|$ kecil, posisi cart aman, dan:
 
-$$\left|\phi+\frac{\dot\phi}\omega-\frac{c\,v}{\omega(1+\omega\tau)}\right|<0{,}7\,\frac{c\,v_{maks}}{\omega(1+\omega\tau)}$$
+$$\left|\phi+\frac{\dot\phi}\omega-\frac{c\,v}{\omega(1+\omega\tau_{sw})}\right|<0{,}7\,\frac{c\,v_{maks}}{\omega(1+\omega\tau_{sw})}$$
 
-**Batas simulasi:** model cart tidak dipengaruhi balik oleh batang, dan efek delay motor, sabuk lentur, serta noise selain kuantisasi belum dimodelkan. Delay dari identifikasi juga belum dipakai. Berhasil di simulasi adalah **syarat untuk mulai mencoba**, bukan jaminan di alat.
+**Batas simulasi:** peta motor diukur dengan batang menggantung dan di bagian rel tempat step dimulai (deadzone yang bergantung posisi tidak dimodelkan), dan efek delay motor, sabuk lentur, serta noise selain kuantisasi belum dimodelkan. Delay dari identifikasi juga belum dipakai. Berhasil di simulasi adalah **syarat untuk mulai mencoba**, bukan jaminan di alat.
 
 ## 6. Rencana sesi lab
 

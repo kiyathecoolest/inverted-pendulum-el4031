@@ -24,8 +24,9 @@ else
 end
 kosong = struct('A', 0, 'kp', 0, 'lead', 0, 'tangkap', 0, 'zona', 0);
 
-V = [{P}, pendulum.variasi(P)];
-nama = [{'nominal'}, cellfun(@(Q) label(P, Q), V(2:end), 'UniformOutput', false)];
+[Vv, nv] = pendulum.variasi(P);
+V = [{P}, Vv];
+nama = [{'nominal'}, nv];
 baris = {};
 fprintf('\n===== UJI KETAHANAN (pengendali nominal, alat divariasikan) =====\n');
 if isempty(S), fprintf('Swing-up tidak diuji: S kosong. Jalankan simulasi_swingup dulu.\n'); end
@@ -87,15 +88,3 @@ function s = yn(b)
 if isnan(b), s = '-'; elseif b, s = 'ya'; else, s = 'TIDAK'; end
 end
 
-function s = label(P, Q)
-% Nama variasi dari field yang berbeda dengan nominal (variasi.m tidak memberi nama).
-f = fieldnames(P); s = '';
-for i = 1:numel(f)
-    a = P.(f{i}); b = Q.(f{i});
-    if isnumeric(a) && isscalar(a) && a ~= 0 && b ~= a
-        n = regexprep(f{i}, '_(plus|minus)$', '');
-        if ~contains(s, n), s = sprintf('%s%s x%.3g ', s, n, b/a); end
-    end
-end
-s = strtrim(s);
-end
